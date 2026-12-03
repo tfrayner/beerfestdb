@@ -335,6 +335,39 @@ subtest 'initialise builds a valid assignment' => sub {
     }
 };
 
+subtest 'initialise cycles positions within each level and bay' => sub {
+    my $p = make_planner();
+    $p->load_casks();
+    $p->build_slots();
+
+    my $stillage = $p->_slot_groups->[0]->stillage_location;
+    my $top_front = $s->resultset('BayPosition')->find(1);
+    my $top_back  = $s->resultset('BayPosition')->search(
+        { description => 'Top Back' }
+    )->first;
+    ok( $top_back, 'Top Back bay position exists in the test database' );
+    my @groups;
+    for my $bay_number ( 1, 2 ) {
+        for my $position ( $top_front, $top_back ) {
+            push @groups, BeerFestDB::StillagePlanner::SlotGroup->new(
+                stillage_location => $stillage,
+                bay_number        => $bay_number,
+                bay_position      => $position,
+                width             => 0.5,
+                margin            => $p->config->margin,
+            );
+        }
+    }
+    $p->_slot_groups( \@groups );
+
+    lives_ok { $p->initialise() } 'initialise distributes casks across position groups';
+    is_deeply(
+        $p->_assignment,
+        [ 0, 1, 2, 3 ],
+        'fills Top Front and Top Back in bay 1 before moving to bay 2',
+    );
+};
+
 # ── initialise: no split beers test ───────────────────────────────────────────
 
 subtest 'initialise never splits a beer across two stillage locations' => sub {
@@ -632,7 +665,7 @@ subtest '_try_swap_move fixes an out-of-order pair of casks' => sub {
     );
     my $group1 = BeerFestDB::StillagePlanner::SlotGroup->new(
         stillage_location => $s->resultset('StillageLocation')->find(2),
-        bay_number => 1, bay_position => $s->resultset('BayPosition')->find(1),
+        bay_number => 2, bay_position => $s->resultset('BayPosition')->find(1),
         width => 4.0, margin => 0.10,
     );
 

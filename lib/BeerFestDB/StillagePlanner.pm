@@ -415,16 +415,35 @@ sub initialise {
     my $n_groups = scalar @$groups;
     my $margin   = $self->config->margin;
 
-    # Slot group indices grouped by stillage, in first-seen (config) order.
-    my ( @stillage_ids, %stillage_group_idx );
+    # Slot groups grouped by stillage, level, then bay number. Within a tier,
+    # preserve the configured position order so matching positions fill in
+    # rounds before allocation moves to the next bay.
+    my ( @stillage_ids, %stillage_levels, %stillage_tier_groups );
     for my $gi ( 0 .. $n_groups - 1 ) {
         my $sl_id = $groups->[$gi]->stillage_location->get_column('stillage_location_id');
-        push @stillage_ids, $sl_id unless exists $stillage_group_idx{$sl_id};
-        push @{ $stillage_group_idx{$sl_id} }, $gi;
+        push @stillage_ids, $sl_id unless exists $stillage_levels{$sl_id};
+
+        my ($level) = $groups->[$gi]->bay_position->description =~ /\A(\S+)/;
+        push @{ $stillage_levels{$sl_id} }, $level
+            unless grep { $_ eq $level } @{ $stillage_levels{$sl_id} };
+        push @{ $stillage_tier_groups{$sl_id}{$level}{ $groups->[$gi]->bay_number } }, $gi;
+    }
+
+    my %stillage_tiers;
+    for my $sl_id (@stillage_ids) {
+        for my $level ( @{ $stillage_levels{$sl_id} } ) {
+            for my $bay_number ( sort { $a <=> $b }
+                keys %{ $stillage_tier_groups{$sl_id}{$level} } )
+            {
+                push @{ $stillage_tiers{$sl_id} },
+                    $stillage_tier_groups{$sl_id}{$level}{$bay_number};
+            }
+        }
     }
 
     my @used_w = (0) x $n_groups;
     my @assign = (DECK_IDX) x scalar(@sorted);
+    my %stillage_cursor = map { $_ => [ 0, 0 ] } @stillage_ids;
 
     # Process casks beer-by-beer (contiguous runs after the alphabetical
     # sort, since all of a beer's casks share the same sort_key) so that
@@ -436,21 +455,32 @@ sub initialise {
         $ci++ while $ci <= $#sorted && $sorted[$ci]->product_group_id == $prod_id;
         my @beer_idx = ( $start .. $ci - 1 );
 
-        my ( $best_placement, $best_count ) = ( {}, -1 );
+        my ( $best_placement, $best_count, $best_cursor, $best_stillage_id ) = ( {}, -1 );
 
         for my $sl_id (@stillage_ids) {
             my @trial_used = @used_w;
+            my ( $trial_tier, $trial_group ) = @{ $stillage_cursor{$sl_id} };
             my %placement;
             my $count = 0;
 
             for my $bi (@beer_idx) {
                 my $cw = $sorted[$bi]->cask_width;
-                for my $gi ( @{ $stillage_group_idx{$sl_id} } ) {
-                    if ( $groups->[$gi]->can_fit( $trial_used[$gi], $cw ) ) {
+                my $tiers = $stillage_tiers{$sl_id};
+
+                TIER: for my $ti ( $trial_tier .. $#$tiers ) {
+                    my $tier = $tiers->[$ti];
+                    my $start = $ti == $trial_tier ? $trial_group : 0;
+                    for my $offset ( 0 .. $#$tier ) {
+                        my $position = ( $start + $offset ) % @$tier;
+                        my $gi = $tier->[$position];
+                        next unless $groups->[$gi]->can_fit( $trial_used[$gi], $cw );
+
                         $placement{$bi} = $gi;
                         $trial_used[$gi] += $cw * ( 1 + $margin );
                         $count++;
-                        last;
+                        $trial_tier  = $ti;
+                        $trial_group = ( $position + 1 ) % @$tier;
+                        last TIER;
                     }
                 }
             }
@@ -458,9 +488,14 @@ sub initialise {
             if ( $count > $best_count ) {
                 $best_count     = $count;
                 $best_placement = \%placement;
+                $best_cursor    = [ $trial_tier, $trial_group ];
+                $best_stillage_id = $sl_id;
             }
             last if $best_count == scalar(@beer_idx);
         }
+
+        $stillage_cursor{$best_stillage_id} = $best_cursor
+            if defined $best_cursor;
 
         for my $bi (@beer_idx) {
             if ( exists $best_placement->{$bi} ) {
@@ -634,11 +669,16 @@ sub plan {
                     $iter, $temperature, $best_score, $cur_score, $new_score,
                     $i, $j, $gi, $gj, $move_type;
             }
+        } else {
+            redo ITER; # no move attempted (same beer, or capacity exceeded), so don't count this iteration
         }
 
         if ( $temperature >= 0 ) {
             # Simulated annealing: cool the temperature and stop if cooled to floor
-            # with no improvement for convergence_streak iterations
+            # with no improvement for convergence_streak iterations.
+            # FIXME consider using a more sophisticated cooling schedule (e.g. 
+            # logarithmic decay, or adaptive temperature 
+            # control as in https://doi.org/10.1016/S0305-0548(03)00197-7)
             $temperature *= $self->config->cooling_rate;
             $temperature = $temperature_low if $temperature < $temperature_low;
             last ITER
@@ -659,9 +699,13 @@ sub plan {
 sub _acceptance_probability {
     my ( $delta, $temperature ) = @_;
 
+    # If the move improves the score (delta <= 0), always accept it.
     return 1 if $delta <= 0;
+
+    # Pure hill-climbing: never accept a worse move
     return 0 if !defined $temperature || $temperature <= 0;
 
+    # Otherwise, accept it with a probability that decreases with delta and temperature.
     return exp( -$delta / $temperature );
 }
 
@@ -681,9 +725,14 @@ sub _try_swap_move {
 
     return ( $cur_score, $i, $j, $gi, $gj, undef ) if $gi == $gj;
 
+    my $pi = $casks->[$i]->product_group_id;
+    my $pj = $casks->[$j]->product_group_id;
+    return ( $cur_score, $i, $j, $gi, $gj, undef ) if $pi == $pj;  # don't swap casks of the same beer
+
     my $wi = $casks->[$i]->cask_width * ( 1 + $margin );
     my $wj = $casks->[$j]->cask_width * ( 1 + $margin );
 
+    # Check that the swap would not exceed the width of either affected slot group (bay position)
     my $fits = 1;
     if ( $gi != DECK_IDX ) {
         my $new_w = $used_w->[$gi] - $wi + $wj;
@@ -696,16 +745,19 @@ sub _try_swap_move {
 
     return ( $cur_score, $i, $j, $gi, $gj, undef ) unless $fits;
 
+    # Make the swap and update the used widths for the affected slot groups
     @{$assign}[ $i, $j ] = @{$assign}[ $j, $i ];
     $used_w->[$gi] += $wj - $wi if $gi != DECK_IDX;
     $used_w->[$gj] += $wi - $wj if $gj != DECK_IDX;
 
+    # Score the swap and accept/reject it probabilistically
     my $new_score = $self->_score_assignment( $assign, $used_w );
 
     if ( rand() < _acceptance_probability( $new_score - $cur_score, $temperature ) ) {
         return ( $new_score, $i, $j, $gi, $gj, 'S' );
     }
 
+    # Revert the swap and used widths if the move was rejected
     @{$assign}[ $i, $j ] = @{$assign}[ $j, $i ];
     $used_w->[$gi] += $wi - $wj if $gi != DECK_IDX;
     $used_w->[$gj] += $wj - $wi if $gj != DECK_IDX;
@@ -971,9 +1023,15 @@ sub _score_assignment {
     my $score = 0;
 
     # ── 1. Alphabetical order ─────────────────────────────────────────────
-    # Build the physical sequence: sort non-deck casks by (group_index, sort_key)
+    # Build the physical sequence: sort non-deck casks by (bay_number, sort_key)
     my @seq = sort {
-            $assign->[$a] <=> $assign->[$b]
+        # We need to sort in an order we'd like to be roughly alphabetical.
+        # For this we use the bay number (not bay position itself, and not stillage 
+        # because that's not alphabetical). Note we're assuming here that bay
+        # number is globally unique and monotonically increasing with desired
+        # alphabetical order. None of this is constrained by the database
+        # schema, but is true in practice for the current festival (FIXME document this behaviour).
+            $groups->[$assign->[$a]]->bay_number <=> $groups->[$assign->[$b]]->bay_number
         ||  $casks->[$a]->sort_key cmp $casks->[$b]->sort_key
     } grep { $assign->[$_] != DECK_IDX } 0 .. $#$casks;
 
@@ -986,6 +1044,7 @@ sub _score_assignment {
     # ── 2. Beer proximity ──────────────────────────────────────────────────
     # Penalty per extra distinct (stillage, bay) pair a beer occupies
     my %beer_bays;
+    # FIXME instead penalise casks in non-adjacent slot numbers or different levels, allowing casks in adjacent slots on the same level to be considered "close" even if they are in different bays.
     for my $ci ( 0 .. $#$casks ) {
         my $gi = $assign->[$ci];
         next if $gi == DECK_IDX;
@@ -1046,22 +1105,13 @@ sub _score_assignment {
             if ( @depth_hashes > 1 ) {
                 my $ref      = $depth_hashes[0];
                 my @ref_keys = sort keys %$ref;
-                my $all_same = 1;
                 for my $h ( @depth_hashes[ 1 .. $#depth_hashes ] ) {
                     my @h_keys = sort keys %$h;
-                    if ( "@ref_keys" ne "@h_keys" ) {
-                        $all_same = 0;
-                        last;
-                    }
                     for my $k ( @ref_keys ) {
-                        if ( $ref->{$k} != $h->{$k} ) {
-                            $all_same = 0;
-                            last;
-                        }
+	                    my $diff = abs($ref->{$k} - ($h->{$k} // 0));
+                        $score += $w_pullthru * $diff;
                     }
-                    last unless $all_same;
                 }
-                $score += $w_pullthru unless $all_same;
             }
         }
     }
