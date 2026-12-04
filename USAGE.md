@@ -8,8 +8,7 @@ you can run the script with either "-h" or "--help" to get some idea
 of the arguments the script is expecting. In approximate order of
 usage, the scripts are:
 
-1. load_data.pl
----------------
+## 1. load_data.pl
 
 This is the main data loading script. It's very flexible but not
 particularly well documented. With luck you may not need this during
@@ -54,7 +53,7 @@ this will almost never happen during festival opening.
 
 Typical script usage:
 
-> load_data.pl -i my_data_to_load.csv
+    load_data.pl -i my_data_to_load.csv
 
 See example_data/reorder1.csv for an example of a file which might be
 used to load beer reorder data. 
@@ -68,8 +67,7 @@ another possible use of the script: to change properties associated
 with companies (in this case, their geographic locations), rather than
 festival-specific attributes.
 
-2. preload_festival_casks.pl
-----------------------------
+## 2. preload_festival_casks.pl
 
 This is a relatively simple script which creates "virtual casks" from
 the product order information for a festival; in effect, this the set
@@ -78,19 +76,18 @@ planning tasks to be completed prior to delivery (e.g., printing of
 cask labels, stillage planning etc.). Typical usage (no arguments
 required):
 
-> preload_festival_casks.pl
+    preload_festival_casks.pl
 
 You can run this script as many times as you like; if you make changes
 to the product orders, simply rerun the script to have those changes
 correctly reflected in the virtual cask listings.
 
-3. upload_beerlist.pl
----------------------
+## 3. upload_beerlist.pl
 
 Upload the details and status of all the products at the festival to
 the main public festival web site. Again, usage is simple:
 
-> upload_beerlist.pl
+   upload_beerlist.pl
 
 The script will ask you for a username and password. This will be your
 department account that you would use to log into the beerfestdb
@@ -98,8 +95,7 @@ website. Since this script never writes to the database it's possible
 to run this using any user account. Again, you can run this script as
 often as you might like.
 
-4. dump_to_template.pl
-----------------------
+## 4. dump_to_template.pl
 
 This is the main script used to generate latex output files from the
 database. It fills out template files (in the "util/templates" project
@@ -107,21 +103,21 @@ directory) using information from the database organised by various
 levels of abstraction ("dump class"): cask, cask_management, gyle,
 product, product_order or distributor. Typical usage:
 
-# For cask end signs:
-> dump_to_template.pl -t templates/cask_end_template.tt2 \
-                      -l images/cake.png -o gyle > cask_ends.tex
-
-# use -o gyle for summer festival -- this makes it sort nicely by product type
-
-# for smaller festivals that have less robust documentation throughout
-#  proceedings (octoberfest we're lookin' at you), use -o product so
-#  nothing will be missed out.
-
-# For dip sheets:
-> dump_to_template.pl -t templates/dip_sheet_template.tt2 -o cask > dip_sheets.tex
-
-# For cask graveyard signs:
-> dump_to_template.pl -t templates/cask_graveyard.tt2 -o distributor > graveyard.tex
+    # For cask end signs:
+    dump_to_template.pl -t templates/cask_end_template.tt2 \
+                        -l images/cake.png -o gyle > cask_ends.tex
+    
+    # use -o gyle for summer festival -- this makes it sort nicely by product type
+    
+    # for smaller festivals that have less robust documentation throughout
+    #  proceedings (octoberfest we're lookin' at you), use -o product so
+    #  nothing will be missed out.
+    
+    # For dip sheets:
+    dump_to_template.pl -t templates/dip_sheet_template.tt2 -o cask > dip_sheets.tex
+    
+    # For cask graveyard signs:
+    dump_to_template.pl -t templates/cask_graveyard.tt2 -o distributor > graveyard.tex
 
 The templates themselves know which level(s) they can be used with, so
 if you go wrong you'll just get an error message with a (hopefully
@@ -165,8 +161,7 @@ logo. Currently available template files include the following:
 There is a handful of other templates, but they are typically used in
 the run-up to the festival and so can be ignored for the moment.
 
-5. dump_to_oodoc.pl (optional)
--------------------
+## 5. dump_to_oodoc.pl (optional)
 
 This script generates OpenOffice documents using an input template
 document to define a set of document styles which are used to render
@@ -176,10 +171,9 @@ used as an input template; it is the styles embedded in the document
 which are important. See the file example_data/programme_notes.odt
 for an example template document. Typical usage:
 
-> dump_to_oodoc.pl -t programme_notes.odt -f output_file.odt 
+    dump_to_oodoc.pl -t programme_notes.odt -f output_file.odt 
 
-6. update_cask_details.pl
--------------------------
+## 6. update_cask_details.pl
 
 A script used to set the status and stillage position information for
 sets of casks on a given stillage. Please see the "-h" help
@@ -189,22 +183,20 @@ script will refuse to move casks between stillages, which in practice
 means that a given run of the script is restricted to the casks on
 just one stillage. Typical usage:
 
-> update_cask_details.pl -f cask_details_file.csv
+    update_cask_details.pl -f cask_details_file.csv
 
-7. load_dips.pl
----------------
+## 7. load_dips.pl
 
 A script used to load dip data; the input format is simple: two
 columns separated by a tab character; the first column is the
 festival cask ID, and the second the remaining volume in gallons:
 
-1    3
-2    0.5
-3    8
-4    9
-5    0
+    1    3
+    2    0.5
+    3    8
+    4    9
+    5    0
 
-(FIXME also needs example_data)
 If a cask is not present in the list it is assumed unchanged since the
 previous dip. The script will ask you which dipping time these data
 should be stored against; they will overwrite anything previously
@@ -212,94 +204,93 @@ stored for that time in the database, so it's not a bad idea to keep
 the input files somewhere as a temporary backup in case of
 mistakes. Typical script usage:
 
-> load_dips.pl -i my_dip_datafile.txt
+    load_dips.pl -i my_dip_datafile.txt
 
 Typical Festival Workflow
 =========================
 
-It may be worth referring to this page for a broad overview of the
-dependencies on data input/output before and during a given festival:
+It may be worth referring to this (./Suggested_process.pdf)[document describing a broad overview] of the
+dependencies on data input/output before and during a given festival.
 
-http://sourceforge.net/apps/mediawiki/beerfestdb/index.php?title=Suggested_process
 
 If we assume you start the festival with a database containing a set
 of beers specified as having been ordered, the following steps will be
 necessary:
 
-# Update the expected cask listings.
-> preload_festival_casks.pl
+    # Update the expected cask listings.
+    preload_festival_casks.pl
 
-# Generate cask labels and print them out.
-> dump_to_template.pl -t templates/cask_labels.tt2 -o cask_management > cask_labels.tex
-> pdflatex -shell-escape cask_labels.tex
+    # Generate cask labels and print them out.
+    dump_to_template.pl -t templates/cask_labels.tt2 -o cask_management > cask_labels.tex
+    pdflatex -shell-escape cask_labels.tex
+    
+    # Receive deliveries, put labels on casks, make a note of
+    # discrepancies. Record the successful deliveries using the beerfestdb
+    # web site (product order pages). The most efficient way to do this is
+    # probably to navigate to the product order pages, click on the first
+    # "Arrived" checkbox, use <space> to switch it from "no" to "yes" and
+    # hit <return> to move to the next row. By alternating <space> and
+    # <return> you can toggle the arrival state for the whole batch quite
+    # quickly.
 
-# Receive deliveries, put labels on casks, make a note of
-# discrepancies. Record the successful deliveries using the beerfestdb
-# web site (product order pages). The most efficient way to do this is
-# probably to navigate to the product order pages, click on the first
-# "Arrived" checkbox, use <space> to switch it from "no" to "yes" and
-# hit <return> to move to the next row. By alternating <space> and
-# <return> you can toggle the arrival state for the whole batch quite
-# quickly.
-
-# For unexpected cask deliveries create new festival products
-# directly ("products received"), add a gyle record and the individual
-# casks. One hopes there will not be too many of these, although if it
-# gets out of hand there's always the load_data.pl script.
-
-# To correct discrepancies (the most common example is ABV
-# differences) after a product is marked "arrived", go to the
-# festival products tab. Find the product, go to its page, and then
-# to the relevant tab:
-
-#   To correct ABV, click Gyle, then update "gyle ABV". This leaves
-#   the "advertised ABV unchanged at the level of product, but updates
-#   at the level of festival roduct so that cask end signs are
-#   accurate.
-
-#   If extra casks come, or the sizes differ from the order, add casks
-#   in the Cask tab. Note that cask IDs must be added manually -- just
-#   pick an unused number (the system won't allow an in-use
-#   number). Put "auto-generated" as the gyle.
-
-# Assign casks to stillages. This can either be done via the web page,
-# or using the update_cask_details.pl script. In the latter case,
-# create a tab-delimited file with two columns: cask_festival_id
-# (i.e. the cask number as on its label) and stillage_location (the
-# text as in the "casks by stillage" list in the web interface). Run
-# this script (note that the -a option allows casks to move between
-# stillages; usually you will omit this option): 
-> update_cask_details.pl -a -f the_tab_delimited_file.txt
-
-# Generate dip sheets:
-> dump_to_template.pl -t templates/dip_sheet_template.tt2 -o cask > dip_sheets.tex
-> pdflatex dip_sheets.tex
-
-# Enter the sale prices for each beer at the festival. This is done
-# using the web interface, under "Products received"; prices must
-# currently be entered in pence (i.e. 320 for a GBP3.20 pint).
-
-# Generate cask end signs:
-> dump_to_template.pl -t templates/cask_end_template.tt2 -o gyle -l images/cake.png > cask_ends.tex
-> pdflatex cask_ends.tex 
-
-# On the first day of the festival, before opening, run the web site
-# upload script to change the status flags from "Ordered/Arrived" to "X
-# amount left":
-> upload_beerlist.pl
-
-# After the session, do the dips and generate a dip data file as
-# described above. Load the data and update the public web pages:
-> load_dips.pl -i dip_data_file.txt
-> upload_beerlist.pl
-
-# If you need to add a reorder you will most likely want to use the
-# load_data.pl script. There's an example data file in
-# example_data/reorder1.csv.
-> load_data.pl -i reorder1.csv
-
-# To complete the reorder load, you will need to do the following in
-# the web interface:
-# (a) Set the products as "arrived" in the relevant product order batch pages;
-# (b) Set the sale prices in the festival "Products received" page.
+    # For unexpected cask deliveries create new festival products
+    # directly ("products received"), add a gyle record and the individual
+    # casks. One hopes there will not be too many of these, although if it
+    # gets out of hand there is always the load_data.pl script.
+    
+    # To correct discrepancies (the most common example is ABV
+    # differences) after a product is marked "arrived", go to the
+    # festival products tab. Find the product, go to its page, and then
+    # to the relevant tab:
+    
+    #   To correct ABV, click Gyle, then update "gyle ABV". This leaves
+    #   the "advertised ABV unchanged at the level of product, but updates
+    #   at the level of festival roduct so that cask end signs are
+    #   accurate.
+    
+    #   If extra casks come, or the sizes differ from the order, add casks
+    #   in the Cask tab. Note that cask IDs must be added manually -- just
+    #   pick an unused number (the system won't allow an in-use
+    #   number). Put "auto-generated" as the gyle.
+    
+    # Assign casks to stillages. This can either be done via the web page,
+    # or using the update_cask_details.pl script. In the latter case,
+    # create a tab-delimited file with two columns: cask_festival_id
+    # (i.e. the cask number as on its label) and stillage_location (the
+    # text as in the "casks by stillage" list in the web interface). Run
+    # this script (note that the -a option allows casks to move between
+    # stillages; usually you will omit this option): 
+    update_cask_details.pl -a -f the_tab_delimited_file.txt
+    
+    # Generate dip sheets:
+    dump_to_template.pl -t templates/dip_sheet_template.tt2 -o cask > dip_sheets.tex
+    pdflatex dip_sheets.tex
+    
+    # Enter the sale prices for each beer at the festival. This is done
+    # using the web interface, under "Products received"; prices must
+    # currently be entered in pence (i.e. 320 for a GBP3.20 pint).
+    
+    # Generate cask end signs:
+    dump_to_template.pl -t templates/cask_end_template.tt2 -o gyle -l images/cake.png > cask_ends.tex
+    pdflatex cask_ends.tex 
+    
+    # On the first day of the festival, before opening, run the web site
+    # upload script to change the status flags from "Ordered/Arrived" to "X
+    # amount left":
+    upload_beerlist.pl
+    
+    # After the session, do the dips and generate a dip data file as
+    # described above. Load the data and update the public web pages:
+    load_dips.pl -i dip_data_file.txt
+    upload_beerlist.pl
+    
+    # If you need to add a reorder you will most likely want to use the
+    # load_data.pl script. There's an example data file in
+    # example_data/reorder1.csv.
+    load_data.pl -i reorder1.csv
+    
+    # To complete the reorder load, you will need to do the following in
+    # the web interface:
+    # (a) Set the products as "arrived" in the relevant product order batch pages;
+    # (b) Set the sale prices in the festival "Products received" page.
 
