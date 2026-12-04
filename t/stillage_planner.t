@@ -539,18 +539,39 @@ subtest 'YAML plans round-trip assignments by stable IDs' => sub {
     $original->initialise();
     $original->plan();
 
-    my %expected;
+    my ( %expected, %expected_comments );
     my $casks  = $original->_cask_entries;
     my $groups = $original->_slot_groups;
     my $assign = $original->_assignment;
     for my $ci ( 0 .. $#$casks ) {
         my $cm_id = $casks->[$ci]->cask_management->get_column('cask_management_id');
-        $expected{$cm_id} = $assign->[$ci] == BeerFestDB::StillagePlanner::DECK_IDX
-            ? 'deck'
-            : $groups->[ $assign->[$ci] ]->id;
+        my $is_deck = $assign->[$ci] == BeerFestDB::StillagePlanner::DECK_IDX;
+        $expected{$cm_id} = $is_deck ? 'deck' : $groups->[ $assign->[$ci] ]->id;
+        my $destination = $is_deck
+            ? 'Deck (not assigned to a slot group)'
+            : $groups->[ $assign->[$ci] ]->label;
+        $expected_comments{$cm_id} = {
+            cask        => 'Cask: ' . $casks->[$ci]->label,
+            destination => 'Destination: ' . $destination,
+        };
     }
 
     lives_ok { $original->export_plan($file) } 'export_plan writes YAML';
+    open my $plan_fh, '<', $file or die "Unable to read temporary plan file: $!";
+    my $yaml_text = do { local $/; <$plan_fh> };
+    close $plan_fh or die "Unable to close temporary plan file: $!";
+    for my $cm_id ( keys %expected_comments ) {
+        like(
+            $yaml_text,
+            qr/^[ \t]*# \Q$expected_comments{$cm_id}{cask}\E\n[ \t]*cask_management_id: \Q$cm_id\E$/m,
+            "cask comment precedes cask_management_id $cm_id",
+        );
+        like(
+            $yaml_text,
+            qr/^[ \t]*# \Q$expected_comments{$cm_id}{destination}\E\n[ \t]*slot_group_id: \Q$expected{$cm_id}\E$/m,
+            "destination comment precedes slot_group_id for cask $cm_id",
+        );
+    }
 
     my $imported = make_planner();
     $imported->load_casks();

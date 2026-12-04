@@ -706,7 +706,8 @@ by another planner run with the same festival and configuration.
 The file contains a C<format> identifier, a format C<version>, the
 C<festival_id>, and an C<assignments> sequence. Each assignment pairs a
 C<cask_management_id> with a C<slot_group_id>; the value C<deck> denotes
-a cask that does not fit on the stillage.
+a cask that does not fit on the stillage. Each assignment also has a
+YAML comment with the cask name and human-readable destination.
 
 =cut
 
@@ -724,18 +725,29 @@ sub export_plan {
     my $casks  = $self->_cask_entries;
     my $groups = $self->_slot_groups;
     my $assign = $self->_assignment;
-    my @assignments;
+    my ( @assignments, %assignment_comments );
 
     for my $ci ( 0 .. $#$casks ) {
         my $gi = $assign->[$ci];
+        my $entry = $casks->[$ci];
         croak "Invalid slot group index '$gi' for cask "
-            . $casks->[$ci]->cask_management->get_column('cask_management_id')
+            . $entry->cask_management->get_column('cask_management_id')
             if $gi != DECK_IDX && ( $gi < 0 || $gi > $#$groups );
 
+        my $cm_id = $entry->cask_management->get_column('cask_management_id');
+        my $destination = $gi == DECK_IDX
+            ? 'Deck (not assigned to a slot group)'
+            : $groups->[$gi]->label;
         push @assignments, {
-            cask_management_id => 0
-                + $casks->[$ci]->cask_management->get_column('cask_management_id'),
+            cask_management_id => 0 + $cm_id,
             slot_group_id => $gi == DECK_IDX ? 'deck' : $groups->[$gi]->id,
+        };
+        my $cask_comment = 'Cask: ' . $entry->label;
+        my $destination_comment = 'Destination: ' . $destination;
+        $_ =~ s/[\x00-\x1f\x7f]/ /g for $cask_comment, $destination_comment;
+        $assignment_comments{$cm_id} = {
+            cask        => $cask_comment,
+            destination => $destination_comment,
         };
     }
 
@@ -746,9 +758,27 @@ sub export_plan {
         assignments => \@assignments,
     };
 
-    YAML::Tiny->new($data)->write($file)
-        or croak "Failed to write stillage plan '$file': " . YAML::Tiny->errstr;
+    my $yaml = YAML::Tiny->new($data)->write_string;
+    $yaml =~ s/^  -\n    cask_management_id: (\d+)\n    slot_group_id: (.+)$/
+        _format_assignment_entry( $1, $2, \%assignment_comments )
+    /mge;
+
+    open my $fh, '>', $file
+        or croak "Failed to write stillage plan '$file': $!";
+    print {$fh} $yaml
+        or croak "Failed to write stillage plan '$file': $!";
+    close $fh
+        or croak "Failed to close stillage plan '$file': $!";
     return;
+}
+
+sub _format_assignment_entry {
+    my ( $cm_id, $slot_group_id, $comments ) = @_;
+    return "  -\n"
+        . '    # ' . $comments->{$cm_id}{cask} . "\n"
+        . "    cask_management_id: $cm_id\n"
+        . '    # ' . $comments->{$cm_id}{destination} . "\n"
+        . "    slot_group_id: $slot_group_id";
 }
 
 =head2 import_plan($file)
