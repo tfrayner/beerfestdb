@@ -148,14 +148,15 @@ has 'config' => (
 =head2 max_iterations
 
 Maximum number of simulated-annealing iterations before giving up
-(default 5000).
+(default 0 to accept initial heuristic solution; for a more 
+thorough search set to a higher value such as 5000).
 
 =cut
 
 has 'max_iterations' => (
     is      => 'ro',
     isa     => 'Int',
-    default => 5000,
+    default => 0,
 );
 
 =head2 convergence_streak

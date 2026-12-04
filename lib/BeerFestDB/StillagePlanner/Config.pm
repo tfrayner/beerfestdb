@@ -207,7 +207,7 @@ sub weight {
 
 =head2 initial_temperature
 
-Starting temperature for the annealing schedule (default 100). A
+Starting temperature for the annealing schedule (default 25). A
 negative value disables simulated annealing entirely and switches to a
 pure hill-climbing search (uphill moves are never accepted).
 
@@ -215,19 +215,19 @@ pure hill-climbing search (uphill moves are never accepted).
 
 sub initial_temperature {
     my ($self) = @_;
-    return $self->_data->{initial_temperature} // 100;
+    return $self->_data->{initial_temperature} // 25;
 }
 
 =head2 cooling_rate
 
 Multiplicative temperature decay applied after each iteration of simulated annealing
-(default 0.9999).
+(default 0.99999).
 
 =cut
 
 sub cooling_rate {
     my ($self) = @_;
-    return $self->_data->{cooling_rate} // 0.9999;
+    return $self->_data->{cooling_rate} // 0.99999;
 }
 
 =head2 temperature_floor
