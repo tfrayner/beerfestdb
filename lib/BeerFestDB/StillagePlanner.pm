@@ -30,8 +30,8 @@ use Moose;
 use namespace::autoclean;
 
 use Carp;
-use Digest::MD5 qw(md5_hex);
-
+use Encode qw(decode encode FB_CROAK);
+use YAML::Tiny;
 use BeerFestDB::StillagePlanner::CaskEntry;
 use BeerFestDB::StillagePlanner::Config;
 use BeerFestDB::StillagePlanner::SlotGroup;
@@ -93,8 +93,8 @@ C<floor(bay_width / effective_cask_pitch)> casks.
 
 =back
 
-Capacity is enforced as a hard constraint: the hill-climber never
-proposes a swap that would overfill a slot group.
+Capacity is enforced as a hard constraint: the annealer never accepts a
+swap that would overfill a slot group.
 
 The penalty score combines three soft objectives:
 
@@ -147,20 +147,23 @@ has 'config' => (
 
 =head2 max_iterations
 
-Maximum number of swap attempts before giving up (default 5000).
+Maximum number of simulated-annealing iterations before giving up
+(default 0 to accept initial heuristic solution; for a more 
+thorough search set to a higher value such as 5000).
 
 =cut
 
 has 'max_iterations' => (
     is      => 'ro',
     isa     => 'Int',
-    default => 5000,
+    default => 0,
 );
 
 =head2 convergence_streak
 
-Stop when this many consecutive swap attempts fail to improve the
-score (default 500).
+Optional early stop once the search has cooled to the temperature
+floor and this many consecutive iterations have failed to improve the
+best score (default 500).
 
 =cut
 
@@ -168,6 +171,25 @@ has 'convergence_streak' => (
     is      => 'ro',
     isa     => 'Int',
     default => 500,
+);
+
+=head2 trace_filehandle
+
+If set to a filehandle, each attempted move is logged to it in CSV
+format:
+
+  ITERATION_NUMBER,TEMPERATURE,BEST_SCORE,SCORE,NEW_SCORE,I,J,G1,G2,MOVE_TYPE
+
+Where I and J are the cask indices (equal for relocation moves), G1
+and G2 are the slot group indices (I<from> and I<to>), and MOVE_TYPE
+is C<S> for a swap or C<R> for a relocation.
+
+=cut
+
+has 'trace_filehandle' => (
+    is      => 'rw',
+    isa     => 'Maybe[FileHandle]',
+    default => undef,
 );
 
 # ── Internal state ────────────────────────────────────────────────────────────
@@ -362,9 +384,20 @@ sub build_slots {
 =head2 initialise
 
 Builds the initial assignment by sorting all loaded cask entries
-alphabetically (by C<sort_key>, then C<cask_number>) and assigning
-them to slot groups in config order using a greedy first-fit strategy.
-Casks that cannot fit in any slot group are assigned to the deck.
+alphabetically (by C<sort_key>, then C<cask_number>), then placing
+them beer-by-beer using a greedy first-fit strategy.
+
+Each beer is placed entirely within a single stillage location: for
+every stillage, a trial first-fit placement of the beer's casks is
+simulated across just that stillage's slot groups, and the stillage
+that can accommodate the most of them is used.  Any casks of the beer
+that do not fit there are sent to the deck rather than being placed on
+a different stillage, so a beer is never split across stillages.
+
+If C<initial_deck_reserve> is configured (see
+L<BeerFestDB::StillagePlanner::Config/initial_deck_reserve>), that
+many casks are then deliberately evicted back to the deck from each
+slot group, freeing capacity for L</plan> to work with.
 
 Must be called after both L</load_casks> and L</build_slots>.
 
@@ -385,22 +418,110 @@ sub initialise {
     my $n_groups = scalar @$groups;
     my $margin   = $self->config->margin;
 
-    my @used_w = (0) x $n_groups;
-    my @assign;
+    # Slot groups grouped by stillage, level, then bay number. Within a tier,
+    # preserve the configured position order so matching positions fill in
+    # rounds before allocation moves to the next bay.
+    my ( @stillage_ids, %stillage_levels, %stillage_tier_groups );
+    for my $gi ( 0 .. $n_groups - 1 ) {
+        my $sl_id = $groups->[$gi]->stillage_location->get_column('stillage_location_id');
+        push @stillage_ids, $sl_id unless exists $stillage_levels{$sl_id};
 
-  CASK: for my $ci ( 0 .. $#sorted ) {
-        my $cw = $sorted[$ci]->cask_width;
+        my ($level) = $groups->[$gi]->bay_position->description =~ /\A(\S+)/;
+        push @{ $stillage_levels{$sl_id} }, $level
+            unless grep { $_ eq $level } @{ $stillage_levels{$sl_id} };
+        push @{ $stillage_tier_groups{$sl_id}{$level}{ $groups->[$gi]->bay_number } }, $gi;
+    }
 
-        for my $gi ( 0 .. $n_groups - 1 ) {
-            if ( $groups->[$gi]->can_fit( $used_w[$gi], $cw ) ) {
-                $assign[$ci]  = $gi;
-                $used_w[$gi] += $cw * ( 1 + $margin );
-                next CASK;
+    my %stillage_tiers;
+    for my $sl_id (@stillage_ids) {
+        for my $level ( @{ $stillage_levels{$sl_id} } ) {
+            for my $bay_number ( sort { $a <=> $b }
+                keys %{ $stillage_tier_groups{$sl_id}{$level} } )
+            {
+                push @{ $stillage_tiers{$sl_id} },
+                    $stillage_tier_groups{$sl_id}{$level}{$bay_number};
             }
         }
+    }
 
-        # No group has room – overflow to deck
-        $assign[$ci] = DECK_IDX;
+    my @used_w = (0) x $n_groups;
+    my @assign = (DECK_IDX) x scalar(@sorted);
+    my %stillage_cursor = map { $_ => [ 0, 0 ] } @stillage_ids;
+
+    # Process casks beer-by-beer (contiguous runs after the alphabetical
+    # sort, since all of a beer's casks share the same sort_key) so that
+    # a beer is never split across stillage locations.
+    my $ci = 0;
+    while ( $ci <= $#sorted ) {
+        my $prod_id = $sorted[$ci]->product_group_id;
+        my $start   = $ci;
+        $ci++ while $ci <= $#sorted && $sorted[$ci]->product_group_id == $prod_id;
+        my @beer_idx = ( $start .. $ci - 1 );
+
+        my ( $best_placement, $best_count, $best_cursor, $best_stillage_id ) = ( {}, -1 );
+
+        for my $sl_id (@stillage_ids) {
+            my @trial_used = @used_w;
+            my ( $trial_tier, $trial_group ) = @{ $stillage_cursor{$sl_id} };
+            my %placement;
+            my $count = 0;
+
+            for my $bi (@beer_idx) {
+                my $cw = $sorted[$bi]->cask_width;
+                my $tiers = $stillage_tiers{$sl_id};
+
+                TIER: for my $ti ( $trial_tier .. $#$tiers ) {
+                    my $tier = $tiers->[$ti];
+                    my $start = $ti == $trial_tier ? $trial_group : 0;
+                    for my $offset ( 0 .. $#$tier ) {
+                        my $position = ( $start + $offset ) % @$tier;
+                        my $gi = $tier->[$position];
+                        next unless $groups->[$gi]->can_fit( $trial_used[$gi], $cw );
+
+                        $placement{$bi} = $gi;
+                        $trial_used[$gi] += $cw * ( 1 + $margin );
+                        $count++;
+                        $trial_tier  = $ti;
+                        $trial_group = ( $position + 1 ) % @$tier;
+                        last TIER;
+                    }
+                }
+            }
+
+            if ( $count > $best_count ) {
+                $best_count     = $count;
+                $best_placement = \%placement;
+                $best_cursor    = [ $trial_tier, $trial_group ];
+                $best_stillage_id = $sl_id;
+            }
+            last if $best_count == scalar(@beer_idx);
+        }
+
+        $stillage_cursor{$best_stillage_id} = $best_cursor
+            if defined $best_cursor;
+
+        for my $bi (@beer_idx) {
+            if ( exists $best_placement->{$bi} ) {
+                my $gi = $best_placement->{$bi};
+                $assign[$bi]  = $gi;
+                $used_w[$gi] += $sorted[$bi]->cask_width * ( 1 + $margin );
+            }
+        }
+    }
+
+    # Deliberately free up space for the annealer: evict the last
+    # $reserve casks placed in each slot group back to the deck.
+    if ( my $reserve = $self->config->initial_deck_reserve ) {
+        for my $gi ( 0 .. $n_groups - 1 ) {
+            my @occupants = grep { $assign[$_] == $gi } 0 .. $#sorted;
+            my $n_evict   = $reserve < @occupants ? $reserve : scalar @occupants;
+            next unless $n_evict;
+
+            for my $bi ( @occupants[ scalar(@occupants) - $n_evict .. $#occupants ] ) {
+                $used_w[$gi] -= $sorted[$bi]->cask_width * ( 1 + $margin );
+                $assign[$bi]  = DECK_IDX;
+            }
+        }
     }
 
     # Store sorted entries so _assignment[i] <-> _cask_entries[i] are consistent
@@ -424,14 +545,44 @@ sub score {
 
 =head2 plan
 
-Runs the random-pair-swap hill-climber.  Only swaps that satisfy the
-physical width constraints of both affected slot groups are considered.
+Runs a simulated annealer over two move types:
 
-Stops when the C<convergence_streak> consecutive non-improving swaps
-threshold is reached, when C<max_iterations> have been attempted, or
-when a previously seen assignment state (cycle) is detected.
+=over 4
 
-Returns the final total score.
+=item * B<Swap moves> - two casks exchange slot groups (or one may be
+on the deck).  This is the original move type.
+
+=item * B<Relocation moves> - a single cask moves to a different slot
+group (or to/from the deck) without a swap partner, chosen with
+probability C<relocation_probability> (see
+L<BeerFestDB::StillagePlanner::Config/relocation_probability>).
+
+=back
+
+For both move types, the first cask is usually *not* chosen uniformly
+at random: with probability C<bias_probability> (see
+L<BeerFestDB::StillagePlanner::Config/bias_probability>) it is instead
+drawn from the current set of "offending" casks - those on the deck,
+or belonging to a beer currently split across bays or stillages - so
+that the search spends most of its effort repairing known problems
+rather than testing arbitrary, likely-neutral swaps.
+
+Only moves that satisfy the physical width constraints of the affected
+slot group(s) are considered.  Worse moves may still be accepted
+probabilistically according to the current temperature.  The best
+assignment seen during the run is retained and returned.
+
+If C<consolidation_interval> is configured, a deterministic
+beer-consolidation pass (see L</_consolidate_split_beers>) runs every
+that many iterations, attempting to move all casks of a split beer
+onto whichever stillage already holds most of them; it is kept only if
+it improves the current score.
+
+Stops when the C<convergence_streak> threshold is reached after the
+temperature has cooled to the floor, or when C<max_iterations> have
+been attempted.
+
+Returns the best total score seen.
 
 =cut
 
@@ -441,73 +592,488 @@ sub plan {
     croak 'Call initialise() before plan()'
         unless @{ $self->_assignment };
 
+    croak 'initial_temperature must be non-zero (negative selects pure hill-climbing)'
+        if $self->config->initial_temperature == 0;
+    croak 'cooling_rate must be in the range (0, 1]'
+        if $self->config->cooling_rate <= 0 || $self->config->cooling_rate > 1;
+    croak 'temperature_floor must be positive'
+        if $self->config->temperature_floor <= 0;
+
     my $casks     = $self->_cask_entries;
     my $groups    = $self->_slot_groups;
     my $n_casks   = scalar @$casks;
+    my $n_groups  = scalar @$groups;
     my $margin    = $self->config->margin;
 
     my @assign    = @{ $self->_assignment };
     my @used_w    = @{ $self->_used_width };
+    my @best_assign = @assign;
+    my @best_used_w = @used_w;
 
-    my $cur_score = $self->_score_assignment( \@assign, \@used_w );
-    my $no_improv = 0;
-    my %seen      = ( _state_string( \@assign ) => 1 );
+    my $cur_score       = $self->_score_assignment( \@assign, \@used_w );
+    my $best_score      = $cur_score;
+    my $best_no_improv   = 0;
+    my $temperature     = $self->config->initial_temperature;
+    my $temperature_low = $self->config->temperature_floor;
+
+    my $bias_prob          = $self->config->bias_probability;
+    my $relocation_prob    = $self->config->relocation_probability;
+    my $consolidate_every  = $self->config->consolidation_interval;
 
   ITER: for my $iter ( 1 .. $self->max_iterations ) {
 
-        my ( $i, $j ) = _random_pair($n_casks);
-        my $gi = $assign[$i];
-        my $gj = $assign[$j];
-
-        next ITER if $gi == $gj;    # same group, no-op
-
-        my $wi = $casks->[$i]->cask_width * ( 1 + $margin );
-        my $wj = $casks->[$j]->cask_width * ( 1 + $margin );
-
-        # Hard width-constraint check: would either group overflow after swap?
-        if ( $gi != DECK_IDX ) {
-            my $new_w = $used_w[$gi] - $wi + $wj;
-            next ITER if $new_w > $groups->[$gi]->width + 1e-9;
-        }
-        if ( $gj != DECK_IDX ) {
-            my $new_w = $used_w[$gj] - $wj + $wi;
-            next ITER if $new_w > $groups->[$gj]->width + 1e-9;
-        }
-
-        # Tentative swap
-        @assign[ $i, $j ] = @assign[ $j, $i ];
-        $used_w[$gi] += $wj - $wi if $gi != DECK_IDX;
-        $used_w[$gj] += $wi - $wj if $gj != DECK_IDX;
-
-        my $new_score = $self->_score_assignment( \@assign, \@used_w );
-
-        if ( $new_score < $cur_score ) {
-            $cur_score = $new_score;
-            $no_improv = 0;
-
-            my $state = _state_string( \@assign );
-            if ( $seen{$state} ) {
-                # Cycle detected - revert and stop
-                @assign[ $i, $j ] = @assign[ $j, $i ];
-                $used_w[$gi] += $wi - $wj if $gi != DECK_IDX;
-                $used_w[$gj] += $wj - $wi if $gj != DECK_IDX;
-                last ITER;
+        if ( $consolidate_every && $iter % $consolidate_every == 0 ) {
+            if ( $self->_consolidate_split_beers( \@assign, \@used_w, \$cur_score ) ) {
+                if ( $cur_score < $best_score ) {
+                    $best_score  = $cur_score;
+                    @best_assign = @assign;
+                    @best_used_w = @used_w;
+                    $best_no_improv = 0;
+                }
             }
-            $seen{$state} = 1;
+        }
+
+        my $offenders = _offender_indices( $casks, $groups, \@assign );
+
+        my $new_score = $cur_score;
+        my ( $i, $j, $gi, $gj, $move_type );
+
+        if ( rand() < $relocation_prob ) {
+            ( $new_score, $i, $gi, $gj, $move_type ) = $self->_try_relocation_move(
+                $casks, $groups, \@assign, \@used_w, $margin,
+                $n_casks, $n_groups, $offenders, $bias_prob,
+                $cur_score, $temperature,
+            );
+            $j = $i;
         }
         else {
-            # Revert
-            @assign[ $i, $j ] = @assign[ $j, $i ];
-            $used_w[$gi] += $wi - $wj if $gi != DECK_IDX;
-            $used_w[$gj] += $wj - $wi if $gj != DECK_IDX;
+            ( $new_score, $i, $j, $gi, $gj, $move_type ) = $self->_try_swap_move(
+                $casks, $groups, \@assign, \@used_w, $margin,
+                $n_casks, $offenders, $bias_prob,
+                $cur_score, $temperature,
+            );
+        }
 
-            last ITER if ++$no_improv >= $self->convergence_streak;
+        if ( defined $move_type ) {
+            $cur_score = $new_score;
+
+            if ( $new_score < $best_score ) {
+                $best_score  = $new_score;
+                @best_assign = @assign;
+                @best_used_w = @used_w;
+                $best_no_improv = 0;
+            }
+            elsif ( $temperature <= $temperature_low ) {
+                ++$best_no_improv;
+            }
+
+            if ( my $fh = $self->trace_filehandle ) {
+                printf $fh "%d,%.1f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%s\n",
+                    $iter, $temperature, $best_score, $cur_score, $new_score,
+                    $i, $j, $gi, $gj, $move_type;
+            }
+        } else {
+            redo ITER; # no move attempted (same beer, or capacity exceeded), so don't count this iteration
+        }
+
+        if ( $temperature >= 0 ) {
+            # Simulated annealing: cool the temperature and stop if cooled to floor
+            # with no improvement for convergence_streak iterations.
+            # FIXME consider using a more sophisticated cooling schedule (e.g. 
+            # logarithmic decay, or adaptive temperature 
+            # control as in https://doi.org/10.1016/S0305-0548(03)00197-7)
+            $temperature *= $self->config->cooling_rate;
+            $temperature = $temperature_low if $temperature < $temperature_low;
+            last ITER
+                if $temperature <= $temperature_low
+                && $best_no_improv >= $self->convergence_streak;
+        } else {
+            # Pure hill-climbing: stop if no improvement for convergence_streak iterations
+            last ITER
+                if $best_no_improv >= $self->convergence_streak;
         }
     }
 
+    $self->_assignment( \@best_assign );
+    $self->_used_width( \@best_used_w );
+    return $best_score;
+}
+
+=head2 export_plan($file)
+
+Writes the current assignment to a YAML file. Casks and slot groups are
+identified by their database-backed IDs so the assignment can be loaded
+by another planner run with the same festival and configuration.
+
+The file contains a C<format> identifier, a format C<version>, the
+C<festival_id>, and an C<assignments> sequence. Each assignment pairs a
+C<cask_management_id> with a C<slot_group_id>; the value C<deck> denotes
+a cask that does not fit on the stillage. Each assignment also has a
+YAML comment with the cask name and human-readable destination. The
+exported YAML is encoded as UTF-8.
+
+=cut
+
+sub export_plan {
+    my ( $self, $file ) = @_;
+
+    croak 'A YAML plan filename is required'
+        unless defined $file && length $file;
+    croak 'Call load_casks() and build_slots() before export_plan()'
+        unless @{ $self->_cask_entries } && @{ $self->_slot_groups };
+    croak 'Call initialise() or import_plan() before export_plan()'
+        unless @{ $self->_assignment }
+        && @{ $self->_assignment } == @{ $self->_cask_entries };
+
+    my $casks  = $self->_cask_entries;
+    my $groups = $self->_slot_groups;
+    my $assign = $self->_assignment;
+    my ( @assignments, %assignment_comments );
+
+    for my $ci ( 0 .. $#$casks ) {
+        my $gi = $assign->[$ci];
+        my $entry = $casks->[$ci];
+        croak "Invalid slot group index '$gi' for cask "
+            . $entry->cask_management->get_column('cask_management_id')
+            if $gi != DECK_IDX && ( $gi < 0 || $gi > $#$groups );
+
+        my $cm_id = $entry->cask_management->get_column('cask_management_id');
+        my $destination = $gi == DECK_IDX
+            ? 'Deck (not assigned to a slot group)'
+            : $groups->[$gi]->label;
+        push @assignments, {
+            cask_management_id => 0 + $cm_id,
+            slot_group_id => $gi == DECK_IDX ? 'deck' : $groups->[$gi]->id,
+        };
+        my $cask_comment = 'Cask: ' . _decode_export_text( $entry->label );
+        my $destination_comment = 'Destination: ' . _decode_export_text($destination);
+        $_ =~ s/[\x00-\x1f\x7f]/ /g for $cask_comment, $destination_comment;
+        $assignment_comments{$cm_id} = {
+            cask        => $cask_comment,
+            destination => $destination_comment,
+        };
+    }
+
+    my $data = {
+        format      => 'beerfestdb-stillage-plan',
+        version     => 1,
+        festival_id => 0 + $self->festival->get_column('festival_id'),
+        assignments => \@assignments,
+    };
+
+    my $yaml = YAML::Tiny->new($data)->write_string;
+    $yaml =~ s/^  -\n    cask_management_id: (\d+)\n    slot_group_id: (.+)$/
+        _format_assignment_entry( $1, $2, \%assignment_comments )
+    /mge;
+    my $yaml_bytes = encode( 'UTF-8', $yaml );
+
+    open my $fh, '>:raw', $file
+        or croak "Failed to write stillage plan '$file': $!";
+    print {$fh} $yaml_bytes
+        or croak "Failed to write stillage plan '$file': $!";
+    close $fh
+        or croak "Failed to close stillage plan '$file': $!";
+    return;
+}
+
+sub _format_assignment_entry {
+    my ( $cm_id, $slot_group_id, $comments ) = @_;
+    return "  -\n"
+        . '    # ' . $comments->{$cm_id}{cask} . "\n"
+        . "    cask_management_id: $cm_id\n"
+        . '    # ' . $comments->{$cm_id}{destination} . "\n"
+        . "    slot_group_id: $slot_group_id";
+}
+
+sub _decode_export_text {
+    my ($text) = @_;
+    return $text if utf8::is_utf8($text);
+    return decode( 'UTF-8', $text, FB_CROAK );
+}
+
+=head2 import_plan($file)
+
+Loads an assignment from a YAML file produced by L</export_plan>. The
+saved plan must match the current festival and contain exactly the
+currently loaded casks. Slot-group IDs and width constraints are
+validated before the planner state is changed.
+
+=cut
+
+sub import_plan {
+    my ( $self, $file ) = @_;
+
+    croak 'A YAML plan filename is required'
+        unless defined $file && length $file;
+    croak 'Call load_casks() and build_slots() before import_plan()'
+        unless @{ $self->_cask_entries } && @{ $self->_slot_groups };
+
+    my $yaml = YAML::Tiny->read($file)
+        or croak "Failed to parse stillage plan '$file': " . YAML::Tiny->errstr;
+    my $data = $yaml->[0];
+    croak "Stillage plan '$file' must contain a YAML mapping"
+        unless ref($data) eq 'HASH';
+    croak "Unsupported stillage plan format in '$file'"
+        unless defined $data->{format} && !ref($data->{format})
+            && $data->{format} eq 'beerfestdb-stillage-plan';
+    croak "Unsupported stillage plan version in '$file'"
+        unless defined $data->{version} && !ref($data->{version})
+            && $data->{version} eq '1';
+
+    my $festival_id = $self->festival->get_column('festival_id');
+    croak "Stillage plan '$file' has no valid festival_id"
+        unless defined $data->{festival_id}
+            && !ref($data->{festival_id})
+            && $data->{festival_id} =~ /\A\d+\z/;
+    croak "Stillage plan '$file' is for festival $data->{festival_id}, not $festival_id"
+        unless $data->{festival_id} eq $festival_id;
+    croak "Stillage plan '$file' assignments must be a YAML sequence"
+        unless ref($data->{assignments}) eq 'ARRAY';
+
+    my @casks = sort {
+            $a->sort_key     cmp $b->sort_key
+        ||  $a->cask_number <=> $b->cask_number
+    } @{ $self->_cask_entries };
+    my $groups = $self->_slot_groups;
+    my %cask_index = map {
+        $casks[$_]->cask_management->get_column('cask_management_id') => $_
+    } 0 .. $#casks;
+    my %group_index = map { $groups->[$_]->id => $_ } 0 .. $#$groups;
+    my ( @assign, @used_width, %seen );
+    @assign     = (DECK_IDX) x scalar(@casks);
+    @used_width = (0) x scalar(@$groups);
+
+    for my $row ( @{ $data->{assignments} } ) {
+        croak "Invalid assignment in stillage plan '$file'"
+            unless ref($row) eq 'HASH'
+                && defined $row->{cask_management_id}
+                && !ref($row->{cask_management_id})
+                && $row->{cask_management_id} =~ /\A\d+\z/
+                && defined $row->{slot_group_id}
+                && !ref($row->{slot_group_id});
+
+        my $cm_id = $row->{cask_management_id};
+        croak "Duplicate cask_management_id '$cm_id' in stillage plan '$file'"
+            if $seen{$cm_id}++;
+        croak "Cask $cm_id in stillage plan '$file' is not currently available"
+            unless exists $cask_index{$cm_id};
+
+        my $ci = $cask_index{$cm_id};
+        my $slot_id = $row->{slot_group_id};
+        next if $slot_id eq 'deck';
+
+        croak "Unknown slot_group_id '$slot_id' in stillage plan '$file'"
+            unless exists $group_index{$slot_id};
+        my $gi = $group_index{$slot_id};
+        my $width = $casks[$ci]->cask_width * ( 1 + $self->config->margin );
+        croak "Slot group '$slot_id' exceeds capacity in stillage plan '$file'"
+            unless $groups->[$gi]->can_fit( $used_width[$gi], $casks[$ci]->cask_width );
+
+        $assign[$ci] = $gi;
+        $used_width[$gi] += $width;
+    }
+
+    for my $cm_id ( keys %cask_index ) {
+        croak "Cask $cm_id is missing from stillage plan '$file'"
+            unless $seen{$cm_id};
+    }
+
+    $self->_cask_entries( \@casks );
     $self->_assignment( \@assign );
-    $self->_used_width( \@used_w );
-    return $cur_score;
+    $self->_used_width( \@used_width );
+    return $self->score;
+}
+
+sub _acceptance_probability {
+    my ( $delta, $temperature ) = @_;
+
+    # If the move improves the score (delta <= 0), always accept it.
+    return 1 if $delta <= 0;
+
+    # Pure hill-climbing: never accept a worse move
+    return 0 if !defined $temperature || $temperature <= 0;
+
+    # Otherwise, accept it with a probability that decreases with delta and temperature.
+    return exp( -$delta / $temperature );
+}
+
+# Attempts a two-cask swap move, mutating $assign/$used_w in place and
+# reverting them if the move is rejected.  Returns
+# ( resulting_score, i, j, gi, gj, move_type ) where move_type is
+# undef if no move was attempted (same group, or capacity exceeded).
+sub _try_swap_move {
+    my ( $self, $casks, $groups, $assign, $used_w, $margin,
+         $n_casks, $offenders, $bias_prob, $cur_score, $temperature ) = @_;
+
+    my ( $i, $j ) = _choose_pair(
+        $n_casks, $self->config->max_swap_distance, $offenders, $bias_prob,
+    );
+    my $gi = $assign->[$i];
+    my $gj = $assign->[$j];
+
+    return ( $cur_score, $i, $j, $gi, $gj, undef ) if $gi == $gj;
+
+    my $pi = $casks->[$i]->product_group_id;
+    my $pj = $casks->[$j]->product_group_id;
+    return ( $cur_score, $i, $j, $gi, $gj, undef ) if $pi == $pj;  # don't swap casks of the same beer
+
+    my $wi = $casks->[$i]->cask_width * ( 1 + $margin );
+    my $wj = $casks->[$j]->cask_width * ( 1 + $margin );
+
+    # Check that the swap would not exceed the width of either affected slot group (bay position)
+    my $fits = 1;
+    if ( $gi != DECK_IDX ) {
+        my $new_w = $used_w->[$gi] - $wi + $wj;
+        $fits = 0 if $new_w > $groups->[$gi]->width + 1e-9;
+    }
+    if ( $fits && $gj != DECK_IDX ) {
+        my $new_w = $used_w->[$gj] - $wj + $wi;
+        $fits = 0 if $new_w > $groups->[$gj]->width + 1e-9;
+    }
+
+    return ( $cur_score, $i, $j, $gi, $gj, undef ) unless $fits;
+
+    # Make the swap and update the used widths for the affected slot groups
+    @{$assign}[ $i, $j ] = @{$assign}[ $j, $i ];
+    $used_w->[$gi] += $wj - $wi if $gi != DECK_IDX;
+    $used_w->[$gj] += $wi - $wj if $gj != DECK_IDX;
+
+    # Score the swap and accept/reject it probabilistically
+    my $new_score = $self->_score_assignment( $assign, $used_w );
+
+    if ( rand() < _acceptance_probability( $new_score - $cur_score, $temperature ) ) {
+        return ( $new_score, $i, $j, $gi, $gj, 'S' );
+    }
+
+    # Revert the swap and used widths if the move was rejected
+    @{$assign}[ $i, $j ] = @{$assign}[ $j, $i ];
+    $used_w->[$gi] += $wi - $wj if $gi != DECK_IDX;
+    $used_w->[$gj] += $wj - $wi if $gj != DECK_IDX;
+
+    return ( $cur_score, $i, $j, $gi, $gj, 'S' );
+}
+
+# Attempts a single-cask relocation move (to a different slot group or
+# the deck), mutating $assign/$used_w in place and reverting them if
+# the move is rejected.  Returns ( resulting_score, i, gi, target,
+# move_type ) where move_type is undef if the target has no capacity.
+sub _try_relocation_move {
+    my ( $self, $casks, $groups, $assign, $used_w, $margin,
+         $n_casks, $n_groups, $offenders, $bias_prob, $cur_score, $temperature ) = @_;
+
+    my $i      = _choose_index( $n_casks, $offenders, $bias_prob );
+    my $gi     = $assign->[$i];
+    my $target = _random_target_group( $n_groups, $gi );
+
+    my $wi = $casks->[$i]->cask_width * ( 1 + $margin );
+
+    if ( $target != DECK_IDX ) {
+        my $new_w = $used_w->[$target] + $wi;
+        return ( $cur_score, $i, $gi, $target, undef )
+            if $new_w > $groups->[$target]->width + 1e-9;
+    }
+
+    $assign->[$i] = $target;
+    $used_w->[$gi]     -= $wi if $gi     != DECK_IDX;
+    $used_w->[$target] += $wi if $target != DECK_IDX;
+
+    my $new_score = $self->_score_assignment( $assign, $used_w );
+
+    if ( rand() < _acceptance_probability( $new_score - $cur_score, $temperature ) ) {
+        return ( $new_score, $i, $gi, $target, 'R' );
+    }
+
+    $assign->[$i] = $gi;
+    $used_w->[$gi]     += $wi if $gi     != DECK_IDX;
+    $used_w->[$target] -= $wi if $target != DECK_IDX;
+
+    return ( $cur_score, $i, $gi, $target, 'R' );
+}
+
+=head2 _consolidate_split_beers
+
+Deterministic repair pass invoked periodically from L</plan> (see
+C<consolidation_interval>).  For every beer currently split across
+more than one stillage, relocates its casks from minority stillages
+onto whichever slot groups have spare capacity on the majority
+stillage.  The change is kept only if it strictly improves
+C<$$cur_score_ref>; otherwise all relocations are reverted.
+
+Mutates C<$assign> and C<$used_w> in place.  Returns true if the
+change was kept.
+
+=cut
+
+sub _consolidate_split_beers {
+    my ( $self, $assign, $used_w, $cur_score_ref ) = @_;
+
+    my $casks  = $self->_cask_entries;
+    my $groups = $self->_slot_groups;
+    my $margin = $self->config->margin;
+
+    my %stillage_counts;
+    for my $ci ( 0 .. $#$assign ) {
+        my $gi = $assign->[$ci];
+        next if $gi == DECK_IDX;
+        my $prod_id = $casks->[$ci]->product_group_id;
+        my $sl_id   = $groups->[$gi]->stillage_location
+            ->get_column('stillage_location_id');
+        $stillage_counts{$prod_id}{$sl_id}++;
+    }
+
+    my @changes;    # [ cask_index, previous_group_index ]
+
+    for my $prod_id ( keys %stillage_counts ) {
+        my $counts = $stillage_counts{$prod_id};
+        next if scalar( keys %$counts ) <= 1;    # not split
+
+        my ($target_sl_id) = sort { $counts->{$b} <=> $counts->{$a} } keys %$counts;
+
+        for my $ci ( 0 .. $#$assign ) {
+            next unless $casks->[$ci]->product_group_id == $prod_id;
+            my $gi = $assign->[$ci];
+            next if $gi == DECK_IDX;
+            next if $groups->[$gi]->stillage_location
+                ->get_column('stillage_location_id') == $target_sl_id;
+
+            my $new_gi;
+            for my $gj ( 0 .. $#$groups ) {
+                next unless $groups->[$gj]->stillage_location
+                    ->get_column('stillage_location_id') == $target_sl_id;
+                if ( $groups->[$gj]->can_fit( $used_w->[$gj], $casks->[$ci]->cask_width ) ) {
+                    $new_gi = $gj;
+                    last;
+                }
+            }
+            next unless defined $new_gi;
+
+            my $wi = $casks->[$ci]->cask_width * ( 1 + $margin );
+            $used_w->[$gi]     -= $wi;
+            $used_w->[$new_gi] += $wi;
+            $assign->[$ci] = $new_gi;
+            push @changes, [ $ci, $gi ];
+        }
+    }
+
+    return 0 unless @changes;
+
+    my $new_score = $self->_score_assignment( $assign, $used_w );
+
+    if ( $new_score < $$cur_score_ref ) {
+        $$cur_score_ref = $new_score;
+        return 1;
+    }
+
+    for my $change ( reverse @changes ) {
+        my ( $ci, $old_gi ) = @$change;
+        my $cur_gi = $assign->[$ci];
+        my $wi     = $casks->[$ci]->cask_width * ( 1 + $margin );
+        $used_w->[$cur_gi] -= $wi;
+        $used_w->[$old_gi] += $wi;
+        $assign->[$ci] = $old_gi;
+    }
+
+    return 0;
 }
 
 =head2 apply
@@ -645,9 +1211,15 @@ sub _score_assignment {
     my $score = 0;
 
     # ── 1. Alphabetical order ─────────────────────────────────────────────
-    # Build the physical sequence: sort non-deck casks by (group_index, sort_key)
+    # Build the physical sequence: sort non-deck casks by (bay_number, sort_key)
     my @seq = sort {
-            $assign->[$a] <=> $assign->[$b]
+        # We need to sort in an order we'd like to be roughly alphabetical.
+        # For this we use the bay number (not bay position itself, and not stillage 
+        # because that's not alphabetical). Note we're assuming here that bay
+        # number is globally unique and monotonically increasing with desired
+        # alphabetical order. None of this is constrained by the database
+        # schema, but is true in practice for the current festival (FIXME document this behaviour).
+            $groups->[$assign->[$a]]->bay_number <=> $groups->[$assign->[$b]]->bay_number
         ||  $casks->[$a]->sort_key cmp $casks->[$b]->sort_key
     } grep { $assign->[$_] != DECK_IDX } 0 .. $#$casks;
 
@@ -660,6 +1232,7 @@ sub _score_assignment {
     # ── 2. Beer proximity ──────────────────────────────────────────────────
     # Penalty per extra distinct (stillage, bay) pair a beer occupies
     my %beer_bays;
+    # FIXME instead penalise casks in non-adjacent slot numbers or different levels, allowing casks in adjacent slots on the same level to be considered "close" even if they are in different bays.
     for my $ci ( 0 .. $#$casks ) {
         my $gi = $assign->[$ci];
         next if $gi == DECK_IDX;
@@ -720,22 +1293,13 @@ sub _score_assignment {
             if ( @depth_hashes > 1 ) {
                 my $ref      = $depth_hashes[0];
                 my @ref_keys = sort keys %$ref;
-                my $all_same = 1;
                 for my $h ( @depth_hashes[ 1 .. $#depth_hashes ] ) {
                     my @h_keys = sort keys %$h;
-                    if ( "@ref_keys" ne "@h_keys" ) {
-                        $all_same = 0;
-                        last;
-                    }
                     for my $k ( @ref_keys ) {
-                        if ( $ref->{$k} != $h->{$k} ) {
-                            $all_same = 0;
-                            last;
-                        }
+	                    my $diff = abs($ref->{$k} - ($h->{$k} // 0));
+                        $score += $w_pullthru * $diff;
                     }
-                    last unless $all_same;
                 }
-                $score += $w_pullthru unless $all_same;
             }
         }
     }
@@ -743,20 +1307,85 @@ sub _score_assignment {
     return $score;
 }
 
-# Compact fingerprint of the current assignment for cycle detection.
-sub _state_string {
-    my ($assign) = @_;
-    return md5_hex( join( ',', @$assign ) );
+# Returns an arrayref of cask indices that are currently "offending":
+# on the deck, or belonging to a beer split across bays or stillages.
+# Used to bias move selection towards casks worth fixing.
+sub _offender_indices {
+    my ( $casks, $groups, $assign ) = @_;
+
+    my ( %bay_of_product, %stillage_of_product );
+    for my $ci ( 0 .. $#$assign ) {
+        my $gi = $assign->[$ci];
+        next if $gi == DECK_IDX;
+        my $prod_id = $casks->[$ci]->product_group_id;
+        $bay_of_product{$prod_id}{ $groups->[$gi]->bay_id } = 1;
+        $stillage_of_product{$prod_id}{
+            $groups->[$gi]->stillage_location->get_column('stillage_location_id')
+        } = 1;
+    }
+
+    my @offenders;
+    for my $ci ( 0 .. $#$assign ) {
+        my $gi = $assign->[$ci];
+        if ( $gi == DECK_IDX ) {
+            push @offenders, $ci;
+            next;
+        }
+        my $prod_id = $casks->[$ci]->product_group_id;
+        push @offenders, $ci
+            if scalar( keys %{ $bay_of_product{$prod_id} } ) > 1
+            || scalar( keys %{ $stillage_of_product{$prod_id} } ) > 1;
+    }
+
+    return \@offenders;
 }
 
-# Returns two distinct random indices in [0, $n-1].
-sub _random_pair {
-    my ($n) = @_;
-    my $i = int( rand($n) );
+# Returns a single cask index, drawn from @$offenders with probability
+# $bias_prob (if any offenders exist), otherwise uniformly from [0, $n-1].
+sub _choose_index {
+    my ( $n, $offenders, $bias_prob ) = @_;
+    if ( @$offenders && rand() < $bias_prob ) {
+        return $offenders->[ int( rand( scalar @$offenders ) ) ];
+    }
+    return int( rand($n) );
+}
+
+# Returns two distinct cask indices ($i, $j).  $i is chosen via
+# _choose_index (biased towards @$offenders); $j is a uniformly random
+# partner, restricted to |i - j| <= $max_dist if defined.
+sub _choose_pair {
+    my ( $n, $max_dist, $offenders, $bias_prob ) = @_;
+    my $i = _choose_index( $n, $offenders, $bias_prob );
     my $j;
-    do { $j = int( rand($n) ) } while $j == $i;
+    if ( defined $max_dist && $max_dist > 0 ) {
+        my $lo = ( $i - $max_dist ) < 0     ? 0      : $i - $max_dist;
+        my $hi = ( $i + $max_dist ) >= $n   ? $n - 1 : $i + $max_dist;
+        my $range = $hi - $lo;       # number of candidates excluding $i itself
+        # Avoid infinite loop when $i is the only index in range
+        return ( $i, $i ) if $range == 0;
+        do { $j = $lo + int( rand( $range + 1 ) ) } while $j == $i;
+    }
+    else {
+        do { $j = int( rand($n) ) } while $j == $i;
+    }
     return ( $i, $j );
 }
+
+# Returns a slot group index different from $exclude_gi, or DECK_IDX,
+# as the target of a relocation move.  The deck is offered with
+# probability 1/($n_groups+1); otherwise a slot group is chosen
+# uniformly at random.
+sub _random_target_group {
+    my ( $n_groups, $exclude_gi ) = @_;
+    my $target;
+    do {
+        $target = ( rand() < 1 / ( $n_groups + 1 ) )
+            ? DECK_IDX
+            : int( rand($n_groups) );
+    } while ( $target == $exclude_gi );
+    return $target;
+}
+
 
 no Moose;
 __PACKAGE__->meta->make_immutable;
@@ -810,23 +1439,39 @@ beer to be aligned front-to-back for pull-through dispensing.
 =head1 ALGORITHM
 
 Starting from a greedy alphabetical first-fit initial assignment,
-L</plan> applies a random-pair-swap hill-climber:
+L</plan> applies a simulated annealer with two move types, swap and
+relocation, biased towards casks that are currently causing penalty:
 
 =over 4
 
-=item 1. Two cask indices are chosen uniformly at random.
+=item 1. On each iteration, with probability C<relocation_probability>
+a single-cask relocation move is attempted; otherwise a two-cask swap
+is attempted.
 
-=item 2. Their slot group assignments are swapped provisionally.
+=item 2. The first cask involved is usually not chosen uniformly at
+random: with probability C<bias_probability> it is instead drawn from
+the current set of "offending" casks (on the deck, or belonging to a
+beer split across bays or stillages), so the search concentrates on
+fixing known problems rather than testing arbitrary moves.  The
+remaining cask (swap partner, or relocation target slot group/deck) is
+chosen at random.
 
-=item 3. If the swap would overfill either slot group (width constraint),
-it is immediately rejected.
+=item 3. If the move would overfill any affected slot group (width
+constraint), it is immediately rejected.
 
-=item 4. Otherwise the new score is computed.  If it improved, the swap
-is kept; otherwise it is reverted.
+=item 4. Otherwise the new score is computed.  If it improved, the move
+is kept.  If it worsened, it may still be kept with a probability that
+decreases as the temperature cools; otherwise it is reverted.
 
-=item 5. After C<convergence_streak> consecutive non-improving swaps, or
-after C<max_iterations> attempts, or upon detecting a previously seen
-assignment state, the loop terminates.
+=item 5. The temperature is cooled after each iteration.  After the
+search has cooled to the floor and C<convergence_streak> consecutive
+iterations have failed to improve the best score, or after
+C<max_iterations> attempts, the loop terminates.
+
+=item 6. If C<consolidation_interval> is set, every that many
+iterations a deterministic pass tries to move each split beer's casks
+onto whichever stillage already holds most of them, keeping the change
+only if it improves the score.
 
 =back
 
