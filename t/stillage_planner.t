@@ -2,6 +2,7 @@ use strict;
 use warnings;
 use Test::More;
 use Test::Exception;
+use File::Temp qw(tempfile);
 use lib 't/lib';
 use TestFestivalDB qw(schema);
 
@@ -526,6 +527,58 @@ subtest 'render returns a non-empty string' => sub {
     lives_ok { $out = $p->render() } 'render lives';
     ok( defined $out && length($out) > 0, 'render returns non-empty string' );
     like( $out, qr/Score:/, 'render output contains Score:' );
+};
+
+subtest 'YAML plans round-trip assignments by stable IDs' => sub {
+    my ( $fh, $file ) = tempfile();
+    close $fh or die "Unable to close temporary plan file: $!";
+
+    my $original = make_planner();
+    $original->load_casks();
+    $original->build_slots();
+    $original->initialise();
+    $original->plan();
+
+    my %expected;
+    my $casks  = $original->_cask_entries;
+    my $groups = $original->_slot_groups;
+    my $assign = $original->_assignment;
+    for my $ci ( 0 .. $#$casks ) {
+        my $cm_id = $casks->[$ci]->cask_management->get_column('cask_management_id');
+        $expected{$cm_id} = $assign->[$ci] == BeerFestDB::StillagePlanner::DECK_IDX
+            ? 'deck'
+            : $groups->[ $assign->[$ci] ]->id;
+    }
+
+    lives_ok { $original->export_plan($file) } 'export_plan writes YAML';
+
+    my $imported = make_planner();
+    $imported->load_casks();
+    $imported->build_slots();
+    my $imported_score;
+    lives_ok { $imported_score = $imported->import_plan($file) }
+        'import_plan restores YAML assignment';
+
+    my %actual;
+    $casks  = $imported->_cask_entries;
+    $groups = $imported->_slot_groups;
+    $assign = $imported->_assignment;
+    for my $ci ( 0 .. $#$casks ) {
+        my $cm_id = $casks->[$ci]->cask_management->get_column('cask_management_id');
+        $actual{$cm_id} = $assign->[$ci] == BeerFestDB::StillagePlanner::DECK_IDX
+            ? 'deck'
+            : $groups->[ $assign->[$ci] ]->id;
+    }
+
+    is_deeply( \%actual, \%expected, 'all cask destinations are preserved' );
+    is( $imported_score, $original->score, 're-imported assignment has the same score' );
+    is_deeply(
+        $imported->_used_width,
+        $original->_used_width,
+        'used slot widths are reconstructed',
+    );
+
+    unlink $file or die "Unable to remove temporary plan file '$file': $!";
 };
 
 # ── Cask-mixing strategy tests ────────────────────────────────────────────────

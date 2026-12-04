@@ -37,7 +37,8 @@ use BeerFestDB::StillagePlanner::Config;
 ########################################################################
 
 my ( $want_help, $opt_apply, $opt_config,
-     $opt_max_iter, $opt_convergence, $opt_trace_file, $opt_seed );
+     $opt_max_iter, $opt_convergence, $opt_trace_file, $opt_seed,
+     $opt_export_plan, $opt_import_plan );
 
 GetOptions(
     'h|help'            => \$want_help,
@@ -47,6 +48,8 @@ GetOptions(
     'convergence=i'     => \$opt_convergence,
     'trace-file=s'      => \$opt_trace_file,
     'seed=i'            => \$opt_seed,
+    'export-plan=s'     => \$opt_export_plan,
+    'import-plan=s'     => \$opt_import_plan,
 ) or pod2usage( -exitval => 1, -output => \*STDERR );
 
 if ($want_help) {
@@ -84,7 +87,10 @@ my %planner_args = (
 $planner_args{max_iterations}     = $opt_max_iter    if defined $opt_max_iter;
 $planner_args{convergence_streak} = $opt_convergence if defined $opt_convergence;
 
-if ( defined $opt_trace_file ) {
+if ( defined $opt_trace_file && defined $opt_import_plan ) {
+    warn("--trace-file is ignored when importing a saved plan.\n");
+}
+elsif ( defined $opt_trace_file ) {
     open my $fh, '>', $opt_trace_file
         or die("Error: cannot open trace file '$opt_trace_file' for writing: $!\n");
     $planner_args{trace_filehandle} = $fh;
@@ -110,12 +116,22 @@ if ( $n_casks == 0 ) {
 my $n_slots = $planner->build_slots();
 warn("Planning into $n_slots slot group(s) from config.\n");
 
-$planner->initialise();
-warn( sprintf( "Initial score: %.1f\n", $planner->score ) );
+if ( defined $opt_import_plan ) {
+    my $score = $planner->import_plan($opt_import_plan);
+    warn( sprintf( "Loaded plan score: %.1f\n", $score ) );
+}
+else {
+    $planner->initialise();
+    warn( sprintf( "Initial score: %.1f\n", $planner->score ) );
 
+    my $final_score = $planner->plan();
+    warn( sprintf( "Final score:   %.1f\n\n", $final_score ) );
+}
 
-my $final_score = $planner->plan();
-warn( sprintf( "Final score:   %.1f\n\n", $final_score ) );
+if ( defined $opt_export_plan ) {
+    $planner->export_plan($opt_export_plan);
+    warn("Plan exported to '$opt_export_plan'.\n");
+}
 
 # ── Print layout ─────────────────────────────────────────────────────────
 
@@ -148,6 +164,8 @@ plan_stillage.pl - Automatically assign unplaced casks to stillage positions
 
  Options:
    --apply             Write the planned layout back to the database
+   --export-plan FILE  Save the planned layout to a YAML file
+   --import-plan FILE  Use a saved YAML plan instead of regenerating the layout
    --max-iterations N  Maximum number of swap attempts (default 5000)
    --convergence N     Stop after N consecutive non-improving swaps (default 500)
    --seed N            Random seed for reproducibility
@@ -171,6 +189,12 @@ C<--apply> to write C<stillage_location_id>, C<stillage_bay>, and
 C<bay_position_id> back to the C<cask_management> table.  Casks that
 cannot fit in any available bay position have their stillage location
 left undefined.
+
+Pass C<--export-plan FILE> to save the assignment as YAML, or
+C<--import-plan FILE> to load a previously saved assignment instead of
+running the optimizer. Imported plans are checked against the selected
+festival, the currently available casks, and the slot capacities in
+the config file.
 
 The script will prompt interactively for the festival unless
 C<current_festival> is set in the BeerFestDB configuration.  All

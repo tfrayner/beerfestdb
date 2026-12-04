@@ -30,6 +30,7 @@ use Moose;
 use namespace::autoclean;
 
 use Carp;
+use YAML::Tiny;
 use BeerFestDB::StillagePlanner::CaskEntry;
 use BeerFestDB::StillagePlanner::Config;
 use BeerFestDB::StillagePlanner::SlotGroup;
@@ -694,6 +695,153 @@ sub plan {
     $self->_assignment( \@best_assign );
     $self->_used_width( \@best_used_w );
     return $best_score;
+}
+
+=head2 export_plan($file)
+
+Writes the current assignment to a YAML file. Casks and slot groups are
+identified by their database-backed IDs so the assignment can be loaded
+by another planner run with the same festival and configuration.
+
+The file contains a C<format> identifier, a format C<version>, the
+C<festival_id>, and an C<assignments> sequence. Each assignment pairs a
+C<cask_management_id> with a C<slot_group_id>; the value C<deck> denotes
+a cask that does not fit on the stillage.
+
+=cut
+
+sub export_plan {
+    my ( $self, $file ) = @_;
+
+    croak 'A YAML plan filename is required'
+        unless defined $file && length $file;
+    croak 'Call load_casks() and build_slots() before export_plan()'
+        unless @{ $self->_cask_entries } && @{ $self->_slot_groups };
+    croak 'Call initialise() or import_plan() before export_plan()'
+        unless @{ $self->_assignment }
+        && @{ $self->_assignment } == @{ $self->_cask_entries };
+
+    my $casks  = $self->_cask_entries;
+    my $groups = $self->_slot_groups;
+    my $assign = $self->_assignment;
+    my @assignments;
+
+    for my $ci ( 0 .. $#$casks ) {
+        my $gi = $assign->[$ci];
+        croak "Invalid slot group index '$gi' for cask "
+            . $casks->[$ci]->cask_management->get_column('cask_management_id')
+            if $gi != DECK_IDX && ( $gi < 0 || $gi > $#$groups );
+
+        push @assignments, {
+            cask_management_id => 0
+                + $casks->[$ci]->cask_management->get_column('cask_management_id'),
+            slot_group_id => $gi == DECK_IDX ? 'deck' : $groups->[$gi]->id,
+        };
+    }
+
+    my $data = {
+        format      => 'beerfestdb-stillage-plan',
+        version     => 1,
+        festival_id => 0 + $self->festival->get_column('festival_id'),
+        assignments => \@assignments,
+    };
+
+    YAML::Tiny->new($data)->write($file)
+        or croak "Failed to write stillage plan '$file': " . YAML::Tiny->errstr;
+    return;
+}
+
+=head2 import_plan($file)
+
+Loads an assignment from a YAML file produced by L</export_plan>. The
+saved plan must match the current festival and contain exactly the
+currently loaded casks. Slot-group IDs and width constraints are
+validated before the planner state is changed.
+
+=cut
+
+sub import_plan {
+    my ( $self, $file ) = @_;
+
+    croak 'A YAML plan filename is required'
+        unless defined $file && length $file;
+    croak 'Call load_casks() and build_slots() before import_plan()'
+        unless @{ $self->_cask_entries } && @{ $self->_slot_groups };
+
+    my $yaml = YAML::Tiny->read($file)
+        or croak "Failed to parse stillage plan '$file': " . YAML::Tiny->errstr;
+    my $data = $yaml->[0];
+    croak "Stillage plan '$file' must contain a YAML mapping"
+        unless ref($data) eq 'HASH';
+    croak "Unsupported stillage plan format in '$file'"
+        unless defined $data->{format} && !ref($data->{format})
+            && $data->{format} eq 'beerfestdb-stillage-plan';
+    croak "Unsupported stillage plan version in '$file'"
+        unless defined $data->{version} && !ref($data->{version})
+            && $data->{version} eq '1';
+
+    my $festival_id = $self->festival->get_column('festival_id');
+    croak "Stillage plan '$file' has no valid festival_id"
+        unless defined $data->{festival_id}
+            && !ref($data->{festival_id})
+            && $data->{festival_id} =~ /\A\d+\z/;
+    croak "Stillage plan '$file' is for festival $data->{festival_id}, not $festival_id"
+        unless $data->{festival_id} eq $festival_id;
+    croak "Stillage plan '$file' assignments must be a YAML sequence"
+        unless ref($data->{assignments}) eq 'ARRAY';
+
+    my @casks = sort {
+            $a->sort_key     cmp $b->sort_key
+        ||  $a->cask_number <=> $b->cask_number
+    } @{ $self->_cask_entries };
+    my $groups = $self->_slot_groups;
+    my %cask_index = map {
+        $casks[$_]->cask_management->get_column('cask_management_id') => $_
+    } 0 .. $#casks;
+    my %group_index = map { $groups->[$_]->id => $_ } 0 .. $#$groups;
+    my ( @assign, @used_width, %seen );
+    @assign     = (DECK_IDX) x scalar(@casks);
+    @used_width = (0) x scalar(@$groups);
+
+    for my $row ( @{ $data->{assignments} } ) {
+        croak "Invalid assignment in stillage plan '$file'"
+            unless ref($row) eq 'HASH'
+                && defined $row->{cask_management_id}
+                && !ref($row->{cask_management_id})
+                && $row->{cask_management_id} =~ /\A\d+\z/
+                && defined $row->{slot_group_id}
+                && !ref($row->{slot_group_id});
+
+        my $cm_id = $row->{cask_management_id};
+        croak "Duplicate cask_management_id '$cm_id' in stillage plan '$file'"
+            if $seen{$cm_id}++;
+        croak "Cask $cm_id in stillage plan '$file' is not currently available"
+            unless exists $cask_index{$cm_id};
+
+        my $ci = $cask_index{$cm_id};
+        my $slot_id = $row->{slot_group_id};
+        next if $slot_id eq 'deck';
+
+        croak "Unknown slot_group_id '$slot_id' in stillage plan '$file'"
+            unless exists $group_index{$slot_id};
+        my $gi = $group_index{$slot_id};
+        my $width = $casks[$ci]->cask_width * ( 1 + $self->config->margin );
+        croak "Slot group '$slot_id' exceeds capacity in stillage plan '$file'"
+            unless $groups->[$gi]->can_fit( $used_width[$gi], $casks[$ci]->cask_width );
+
+        $assign[$ci] = $gi;
+        $used_width[$gi] += $width;
+    }
+
+    for my $cm_id ( keys %cask_index ) {
+        croak "Cask $cm_id is missing from stillage plan '$file'"
+            unless $seen{$cm_id};
+    }
+
+    $self->_cask_entries( \@casks );
+    $self->_assignment( \@assign );
+    $self->_used_width( \@used_width );
+    return $self->score;
 }
 
 sub _acceptance_probability {
