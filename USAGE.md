@@ -87,7 +87,7 @@ correctly reflected in the virtual cask listings.
 Upload the details and status of all the products at the festival to
 the main public festival web site. Again, usage is simple:
 
-   upload_beerlist.pl
+    upload_beerlist.pl
 
 The script will ask you for a username and password. This will be your
 department account that you would use to log into the beerfestdb
