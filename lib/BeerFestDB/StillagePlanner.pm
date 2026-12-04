@@ -30,6 +30,7 @@ use Moose;
 use namespace::autoclean;
 
 use Carp;
+use Encode qw(decode encode FB_CROAK);
 use YAML::Tiny;
 use BeerFestDB::StillagePlanner::CaskEntry;
 use BeerFestDB::StillagePlanner::Config;
@@ -707,7 +708,8 @@ The file contains a C<format> identifier, a format C<version>, the
 C<festival_id>, and an C<assignments> sequence. Each assignment pairs a
 C<cask_management_id> with a C<slot_group_id>; the value C<deck> denotes
 a cask that does not fit on the stillage. Each assignment also has a
-YAML comment with the cask name and human-readable destination.
+YAML comment with the cask name and human-readable destination. The
+exported YAML is encoded as UTF-8.
 
 =cut
 
@@ -742,8 +744,8 @@ sub export_plan {
             cask_management_id => 0 + $cm_id,
             slot_group_id => $gi == DECK_IDX ? 'deck' : $groups->[$gi]->id,
         };
-        my $cask_comment = 'Cask: ' . $entry->label;
-        my $destination_comment = 'Destination: ' . $destination;
+        my $cask_comment = 'Cask: ' . _decode_export_text( $entry->label );
+        my $destination_comment = 'Destination: ' . _decode_export_text($destination);
         $_ =~ s/[\x00-\x1f\x7f]/ /g for $cask_comment, $destination_comment;
         $assignment_comments{$cm_id} = {
             cask        => $cask_comment,
@@ -762,10 +764,11 @@ sub export_plan {
     $yaml =~ s/^  -\n    cask_management_id: (\d+)\n    slot_group_id: (.+)$/
         _format_assignment_entry( $1, $2, \%assignment_comments )
     /mge;
+    my $yaml_bytes = encode( 'UTF-8', $yaml );
 
-    open my $fh, '>', $file
+    open my $fh, '>:raw', $file
         or croak "Failed to write stillage plan '$file': $!";
-    print {$fh} $yaml
+    print {$fh} $yaml_bytes
         or croak "Failed to write stillage plan '$file': $!";
     close $fh
         or croak "Failed to close stillage plan '$file': $!";
@@ -779,6 +782,12 @@ sub _format_assignment_entry {
         . "    cask_management_id: $cm_id\n"
         . '    # ' . $comments->{$cm_id}{destination} . "\n"
         . "    slot_group_id: $slot_group_id";
+}
+
+sub _decode_export_text {
+    my ($text) = @_;
+    return $text if utf8::is_utf8($text);
+    return decode( 'UTF-8', $text, FB_CROAK );
 }
 
 =head2 import_plan($file)

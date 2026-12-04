@@ -3,6 +3,7 @@ use warnings;
 use Test::More;
 use Test::Exception;
 use File::Temp qw(tempfile);
+use Encode qw(decode encode FB_CROAK);
 use lib 't/lib';
 use TestFestivalDB qw(schema);
 
@@ -539,6 +540,22 @@ subtest 'YAML plans round-trip assignments by stable IDs' => sub {
     $original->initialise();
     $original->plan();
 
+    my @entries = @{ $original->_cask_entries };
+    my $entry = $entries[0];
+    $entries[0] = BeerFestDB::StillagePlanner::CaskEntry->new(
+        cask_management   => $entry->cask_management,
+        beer_name         => encode( 'UTF-8', 'Cr' . chr(0xE9) . 'me' ),
+        brewery_name      => encode( 'UTF-8', 'Caf' . chr(0xE9) . ' ' . chr(0x1F37A) ),
+        sort_key          => $entry->sort_key,
+        cask_number       => $entry->cask_number,
+        cask_count        => $entry->cask_count,
+        is_sale_or_return => $entry->is_sale_or_return,
+        container_type    => $entry->container_type,
+        product_group_id  => $entry->product_group_id,
+        cask_width        => $entry->cask_width,
+    );
+    $original->_cask_entries( \@entries );
+
     my ( %expected, %expected_comments );
     my $casks  = $original->_cask_entries;
     my $groups = $original->_slot_groups;
@@ -550,16 +567,22 @@ subtest 'YAML plans round-trip assignments by stable IDs' => sub {
         my $destination = $is_deck
             ? 'Deck (not assigned to a slot group)'
             : $groups->[ $assign->[$ci] ]->label;
+        my $cask_label = $casks->[$ci]->label;
+        $cask_label = decode( 'UTF-8', $cask_label, FB_CROAK )
+            unless utf8::is_utf8($cask_label);
+        $destination = decode( 'UTF-8', $destination, FB_CROAK )
+            unless utf8::is_utf8($destination);
         $expected_comments{$cm_id} = {
-            cask        => 'Cask: ' . $casks->[$ci]->label,
+            cask        => 'Cask: ' . $cask_label,
             destination => 'Destination: ' . $destination,
         };
     }
 
     lives_ok { $original->export_plan($file) } 'export_plan writes YAML';
     open my $plan_fh, '<', $file or die "Unable to read temporary plan file: $!";
-    my $yaml_text = do { local $/; <$plan_fh> };
+    my $yaml_bytes = do { local $/; <$plan_fh> };
     close $plan_fh or die "Unable to close temporary plan file: $!";
+    my $yaml_text = decode( 'UTF-8', $yaml_bytes, FB_CROAK );
     for my $cm_id ( keys %expected_comments ) {
         like(
             $yaml_text,
