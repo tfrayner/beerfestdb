@@ -370,6 +370,36 @@ subtest 'initialise cycles positions within each level and bay' => sub {
     );
 };
 
+subtest 'initialise fills each bay across levels before moving to the next bay' => sub {
+    my $p = make_planner();
+    $p->load_casks();
+    $p->build_slots();
+
+    my $stillage = $p->_slot_groups->[0]->stillage_location;
+    my $top_front = $s->resultset('BayPosition')->find(1);
+    my $bottom_front = $s->resultset('BayPosition')->find(6);
+    my @groups;
+    for my $position ( $top_front, $bottom_front ) {
+        for my $bay_number ( 1, 2 ) {
+            push @groups, BeerFestDB::StillagePlanner::SlotGroup->new(
+                stillage_location => $stillage,
+                bay_number        => $bay_number,
+                bay_position      => $position,
+                width             => 0.5,
+                margin            => $p->config->margin,
+            );
+        }
+    }
+    $p->_slot_groups( \@groups );
+
+    lives_ok { $p->initialise() } 'initialise fills bays across levels';
+    is_deeply(
+        $p->_assignment,
+        [ 0, 2, 1, 3 ],
+        'fills Top and Bottom in bay 1 before moving to bay 2',
+    );
+};
+
 # ── initialise: no split beers test ───────────────────────────────────────────
 
 subtest 'initialise never splits a beer across two stillage locations' => sub {

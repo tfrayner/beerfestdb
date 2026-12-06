@@ -418,7 +418,7 @@ sub initialise {
     my $n_groups = scalar @$groups;
     my $margin   = $self->config->margin;
 
-    # Slot groups grouped by stillage, level, then bay number. Within a tier,
+    # Slot groups grouped by stillage, bay, then level. Within a tier,
     # preserve the configured position order so matching positions fill in
     # rounds before allocation moves to the next bay.
     my ( @stillage_ids, %stillage_levels, %stillage_tier_groups );
@@ -434,10 +434,14 @@ sub initialise {
 
     my %stillage_tiers;
     for my $sl_id (@stillage_ids) {
+        my %bay_numbers;
         for my $level ( @{ $stillage_levels{$sl_id} } ) {
-            for my $bay_number ( sort { $a <=> $b }
-                keys %{ $stillage_tier_groups{$sl_id}{$level} } )
-            {
+            $bay_numbers{$_} = 1
+                for keys %{ $stillage_tier_groups{$sl_id}{$level} };
+        }
+        for my $bay_number ( sort { $a <=> $b } keys %bay_numbers ) {
+            for my $level ( @{ $stillage_levels{$sl_id} } ) {
+                next unless exists $stillage_tier_groups{$sl_id}{$level}{$bay_number};
                 push @{ $stillage_tiers{$sl_id} },
                     $stillage_tier_groups{$sl_id}{$level}{$bay_number};
             }
