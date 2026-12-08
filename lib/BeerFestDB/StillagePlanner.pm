@@ -33,6 +33,7 @@ use Carp;
 use Encode qw(decode encode FB_CROAK);
 use YAML::Tiny;
 use List::Util qw(min max);
+use POSIX qw(ceil);
 use BeerFestDB::StillagePlanner::CaskEntry;
 use BeerFestDB::StillagePlanner::Config;
 use BeerFestDB::StillagePlanner::SlotGroup;
@@ -400,6 +401,10 @@ L<BeerFestDB::StillagePlanner::Config/initial_deck_reserve>), that
 many casks are then deliberately evicted back to the deck from each
 slot group, freeing capacity for L</plan> to work with.
 
+A configurable safety buffer (see
+L<BeerFestDB::StillagePlanner::Config/deck_safety_buffer>) is added to
+the estimated number of casks placed on the deck before assignment.
+
 Must be called after both L</load_casks> and L</build_slots>.
 
 =cut
@@ -419,7 +424,12 @@ sub initialise {
     my $n_groups = scalar @$groups;
     my $margin   = $self->config->margin;
 
-    my $deck_probability = $self->capacity_deck_probability();
+    my $n_casks = scalar @sorted;
+    my $deck_buffer_casks = ceil( $self->config->deck_safety_buffer * $n_casks );
+    my $deck_probability = min(
+        1,
+        $self->capacity_deck_probability() + $deck_buffer_casks / $n_casks,
+    );
 
     # Slot groups grouped by stillage, bay, then level. Within a tier,
     # preserve the configured position order so matching positions fill in
@@ -475,8 +485,7 @@ sub initialise {
     my %deck_casks;
     my $deck_draw = rand();
     my $cumulative_probability = 0;
-    my $max_beer_size = 0;
-    $max_beer_size = $_ > $max_beer_size ? $_ : $max_beer_size for @beer_sizes;
+    my $max_beer_size = max(0, @beer_sizes);
     for my $tail_rank ( 1 .. $max_beer_size ) {
         for my $beer_number ( 0 .. $#beers ) {
             next if $beer_sizes[$beer_number] < $tail_rank;

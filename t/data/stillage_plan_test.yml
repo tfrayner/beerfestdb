@@ -3,6 +3,7 @@
 # Uses "PlannerTestStillage" which is created by the test fixtures.
 
 margin: 0.10
+deck_safety_buffer: 0
 
 # Test products use product_category_id=2 ('foreign beer').
 # This verifies the category filter passes matching products through.

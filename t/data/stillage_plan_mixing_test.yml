@@ -5,6 +5,7 @@
 # created by the base test fixtures in t/stillage_planner.t.
 
 margin: 0.10
+deck_safety_buffer: 0
 
 container_widths:
   firkin: 0.45

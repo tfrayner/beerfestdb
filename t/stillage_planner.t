@@ -173,6 +173,21 @@ subtest 'Config loads YAML correctly' => sub {
     is( $cfg->initial_temperature, 1500, 'initial temperature 1500' );
     is( $cfg->cooling_rate, 0.99, 'cooling rate 0.99' );
     is( $cfg->temperature_floor, 0.5, 'temperature floor 0.5' );
+    is( $cfg->deck_safety_buffer, 0, 'configured zero disables deck safety buffer' );
+    my $default_buffer_cfg = BeerFestDB::StillagePlanner::Config->new(
+        config_file => 't/data/stillage_plan_filter_test.yml',
+    );
+    is( $default_buffer_cfg->deck_safety_buffer, 0.02,
+        'deck safety buffer defaults to 2%' );
+    my ( $invalid_buffer_fh, $invalid_buffer_file ) = tempfile();
+    print {$invalid_buffer_fh} "deck_safety_buffer: 1.01\n";
+    close $invalid_buffer_fh;
+    my $invalid_buffer_cfg = BeerFestDB::StillagePlanner::Config->new(
+        config_file => $invalid_buffer_file,
+    );
+    dies_ok { $invalid_buffer_cfg->deck_safety_buffer }
+        'deck safety buffer rejects values above 1';
+    unlink $invalid_buffer_file;
 
     # product_categories is set in the test YAML
     my $cats = $cfg->product_categories;
@@ -324,6 +339,24 @@ subtest 'deck probabilities prioritize the last casks across beers' => sub {
         abs( $expected_deck_casks - 4.5 ), '<', 1e-9,
         'expected deck placements match the estimated over-capacity',
     );
+};
+
+subtest 'deck safety buffer adds the configured number of casks' => sub {
+    my $p = make_planner(
+        config => BeerFestDB::StillagePlanner::Config->new(
+            config_file => 't/data/stillage_plan_buffer_test.yml',
+        ),
+    );
+    is( $p->config->deck_safety_buffer, 0.25,
+        'configured deck safety buffer is available' );
+    $p->load_casks();
+    $p->build_slots();
+    lives_ok { $p->initialise() } 'initialise applies deck safety buffer';
+
+    my @deck = grep {
+        $_ == BeerFestDB::StillagePlanner::DECK_IDX
+    } @{ $p->_assignment };
+    is( scalar @deck, 1, '25% buffer decks one of four casks' );
 };
 
 subtest 'initialise builds a valid assignment' => sub {

@@ -1,0 +1,23 @@
+---
+# Test a configured deck safety buffer with ample stillage capacity.
+
+margin: 0.10
+deck_safety_buffer: 0.25
+
+container_widths:
+  firkin: 0.45
+
+stillages:
+  - description: PlannerTestStillage
+    bays:
+      - number: 1
+        positions:
+          - bay_position: Top Front
+            width: 4.0
+
+weights:
+  alphabetical: 10
+  proximity: 5
+  deck: 20
+  stillage: 1000
+  sor_deck_multiplier: 0.1

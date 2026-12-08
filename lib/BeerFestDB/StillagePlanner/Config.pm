@@ -28,6 +28,7 @@ use Moose;
 use namespace::autoclean;
 
 use Carp;
+use Scalar::Util qw(looks_like_number);
 use YAML::Tiny;
 
 use BeerFestDB::StillagePlanner::SlotGroup;
@@ -74,7 +75,8 @@ C<initial_temperature>, C<cooling_rate>, and C<temperature_floor>.
 
 =item * Optional cask-mixing controls: C<max_swap_distance>,
 C<bias_probability>, C<relocation_probability>,
-C<consolidation_interval>, and C<initial_deck_reserve>.
+C<consolidation_interval>, C<initial_deck_reserve>, and
+C<deck_safety_buffer>.
 
 =back
 
@@ -82,6 +84,7 @@ C<consolidation_interval>, and C<initial_deck_reserve>.
 
   ---
   margin: 0.10
+  deck_safety_buffer: 0.02
 
   container_widths:
     firkin:     0.45
@@ -272,6 +275,23 @@ full as possible.
 sub initial_deck_reserve {
     my ($self) = @_;
     return $self->_data->{initial_deck_reserve} // 0;
+}
+
+=head2 deck_safety_buffer
+
+Fraction of the total cask count to add to the estimated deck count
+(default 0.02, or 2%). The buffer is rounded up to whole casks and
+capped so that no more than all casks are assigned to the deck. Set to
+0 to disable the buffer; values must be between 0 and 1.
+
+=cut
+
+sub deck_safety_buffer {
+    my ($self) = @_;
+    my $buffer = $self->_data->{deck_safety_buffer} // 0.02;
+    croak 'deck_safety_buffer must be a number between 0 and 1'
+        unless looks_like_number($buffer) && $buffer >= 0 && $buffer <= 1;
+    return $buffer;
 }
 
 =head2 bias_probability

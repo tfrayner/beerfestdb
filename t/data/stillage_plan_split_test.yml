@@ -7,6 +7,7 @@
 # spill onto the other stillage under a naive cask-by-cask first-fit.
 
 margin: 0.10
+deck_safety_buffer: 0
 
 container_widths:
   firkin: 0.45
