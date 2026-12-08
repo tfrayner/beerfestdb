@@ -32,6 +32,7 @@ use namespace::autoclean;
 use Carp;
 use Encode qw(decode encode FB_CROAK);
 use YAML::Tiny;
+use List::Util qw(min max);
 use BeerFestDB::StillagePlanner::CaskEntry;
 use BeerFestDB::StillagePlanner::Config;
 use BeerFestDB::StillagePlanner::SlotGroup;
@@ -418,6 +419,8 @@ sub initialise {
     my $n_groups = scalar @$groups;
     my $margin   = $self->config->margin;
 
+    my $deck_probability = $self->capacity_deck_probability();
+
     # Slot groups grouped by stillage, bay, then level. Within a tier,
     # preserve the configured position order so matching positions fill in
     # rounds before allocation moves to the next bay.
@@ -455,12 +458,44 @@ sub initialise {
     # Process casks beer-by-beer (contiguous runs after the alphabetical
     # sort, since all of a beer's casks share the same sort_key) so that
     # a beer is never split across stillage locations.
-    my $ci = 0;
-    while ( $ci <= $#sorted ) {
-        my $prod_id = $sorted[$ci]->product_group_id;
-        my $start   = $ci;
-        $ci++ while $ci <= $#sorted && $sorted[$ci]->product_group_id == $prod_id;
-        my @beer_idx = ( $start .. $ci - 1 );
+    my ( @beers, @beer_sizes );
+    my $scan = 0;
+    while ( $scan <= $#sorted ) {
+        my $prod_id = $sorted[$scan]->product_group_id;
+        my $start   = $scan;
+        $scan++ while $scan <= $#sorted && $sorted[$scan]->product_group_id == $prod_id;
+        push @beers,      [ $start .. $scan - 1 ];
+        push @beer_sizes, $scan - $start;
+    }
+
+    my $deck_probabilities = _deck_cask_probabilities(
+        $deck_probability, scalar(@sorted), \@beer_sizes
+    );
+
+    my %deck_casks;
+    my $deck_draw = rand();
+    my $cumulative_probability = 0;
+    my $max_beer_size = 0;
+    $max_beer_size = $_ > $max_beer_size ? $_ : $max_beer_size for @beer_sizes;
+    for my $tail_rank ( 1 .. $max_beer_size ) {
+        for my $beer_number ( 0 .. $#beers ) {
+            next if $beer_sizes[$beer_number] < $tail_rank;
+
+            my $cask_offset = $beer_sizes[$beer_number] - $tail_rank;
+            my $probability = $deck_probabilities->[$beer_number][$cask_offset];
+            my $before = int( $cumulative_probability + $deck_draw );
+            $cumulative_probability += $probability;
+            $deck_casks{$beer_number}{$cask_offset} = 1
+                if int( $cumulative_probability + $deck_draw ) > $before;
+        }
+    }
+
+    for my $beer_number ( 0 .. $#beers ) {
+        my @beer_idx = @{ $beers[$beer_number] };
+        my $beer_start = $beer_idx[0];
+        @beer_idx = grep {
+            !$deck_casks{$beer_number}{ $_ - $beer_start }
+        } @beer_idx;
 
         my ( $best_placement, $best_count, $best_cursor, $best_stillage_id ) = ( {}, -1 );
 
@@ -533,6 +568,68 @@ sub initialise {
     $self->_assignment( \@assign );
     $self->_used_width( \@used_w );
     return;
+}
+
+=head2 capacity_deck_probability
+
+Calculates the expected fraction of casks that will be placed on the deck
+
+=cut
+
+sub capacity_deck_probability {
+
+    my ( $self ) = @_;
+
+    # Estimate the total capacity using the median cask width. The resulting
+    # deck fraction is distributed across beers, starting with their last
+    # casks, so estimated overflow is spread across the product line.
+    my $median_cask_width = 0;
+    my @cask_widths = map { $_->cask_width } @{ $self->_cask_entries };
+    @cask_widths = sort { $a <=> $b } @cask_widths;
+    my $n_casks = scalar @cask_widths;
+    if ( $n_casks % 2 == 1 ) {
+        $median_cask_width = $cask_widths[ $n_casks / 2 ];
+    } else {
+        $median_cask_width = ( $cask_widths[ $n_casks / 2 - 1 ] + $cask_widths[ $n_casks / 2 ] ) / 2;
+    }
+    my $total_capacity = 0;
+
+    warn sprintf( "Median cask width: %.3f m\n", $median_cask_width );
+
+    for my $group ( @{ $self->_slot_groups } ) {
+        $total_capacity += $group->capacity_for($median_cask_width);
+    }
+    my $required_capacity = $n_casks;
+
+    warn sprintf( "Total stillage capacity: %.1f casks\n", $total_capacity );
+    warn sprintf( "Required capacity: %d casks\n", $required_capacity );
+
+    return 1 - min( 1, $total_capacity / $required_capacity );
+}
+
+# Returns a per-cask deck probability for each beer, ordered by cask number.
+# Expected deck placements are allocated by tail rank across all beers, so
+# the last cask of each beer is considered before any penultimate cask.
+sub _deck_cask_probabilities {
+    my ( $deck_probability, $total_casks, $beer_sizes ) = @_;
+    my @probabilities = map { [ (0) x $_ ] } @$beer_sizes;
+
+    my $remaining = $deck_probability * $total_casks;
+    my $max_size = max( 0, @$beer_sizes );
+
+    for my $tail_rank ( 1 .. $max_size ) {
+        my @candidates = grep { $beer_sizes->[$_] >= $tail_rank } 0 .. $#$beer_sizes;
+        last unless @candidates;
+
+        my $probability = min( 1, $remaining / scalar(@candidates) );
+        for my $beer_number (@candidates) {
+            $probabilities[$beer_number][ $beer_sizes->[$beer_number] - $tail_rank ] = $probability;
+        }
+        $remaining -= $probability * scalar(@candidates);
+        last if $remaining <= 0;
+    }
+
+    return \@probabilities;
 }
 
 =head2 score

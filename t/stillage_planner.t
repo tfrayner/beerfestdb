@@ -308,6 +308,24 @@ subtest 'load_casks loads only unassigned casks' => sub {
 
 # ── initialise test ───────────────────────────────────────────────────────────
 
+subtest 'deck probabilities prioritize the last casks across beers' => sub {
+    my $probabilities = BeerFestDB::StillagePlanner::_deck_cask_probabilities(
+        0.75, 6, [ 3, 2, 1 ]
+    );
+
+    is_deeply(
+        $probabilities,
+        [ [ 0, 0.75, 1 ], [ 0.75, 1 ], [ 1 ] ],
+        'last casks are selected before penultimate casks',
+    );
+    my $expected_deck_casks = 0;
+    $expected_deck_casks += $_ for map { @$_ } @$probabilities;
+    cmp_ok(
+        abs( $expected_deck_casks - 4.5 ), '<', 1e-9,
+        'expected deck placements match the estimated over-capacity',
+    );
+};
+
 subtest 'initialise builds a valid assignment' => sub {
     my $p = make_planner();
     $p->load_casks();
