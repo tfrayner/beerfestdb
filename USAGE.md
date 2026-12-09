@@ -322,6 +322,4 @@ The algorithm fills the available stillage and will place excess casks on the de
 
 ## Future Work
 
-The algorithm used to assign casks to stillages is still very much a work in progress. To date, the best results have been achieved by using a simple heuristic that sets an approximately-good initial state in which casks sit roughly in the right place, but without any further optimisation. This is the default script behaviour, in which zero optimising iterations are attempted.
-
-With regard to that optimisation, there is a substantial amount of code which has been written to implement a simulated annealing algorithm, and this may be worth playing with to try and improve the cask/stillage assignment. This part of the codebase is still under evaluation and is highly likely to change in future. YMMV.
+The algorithm used to assign casks to stillages is still very much a work in progress. To date, the best results have been achieved by using a simple heuristic that sets an approximately-good initial state in which casks sit roughly in the right place, but without any further optimisation. This is the default script behaviour, in which zero optimising iterations are attempted. Future work will investigate whether hill-climbing or simulated annealing approaches to assignment optimisation can further improve the quality of the stillage plans.

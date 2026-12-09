@@ -496,32 +496,3 @@ stillages:
             width: 3.5
 
 
-# ── Scoring weights ───────────────────────────────────────────────────────────
-# All keys are optional; the values below are the built-in defaults.
-
-weights:
-  # Penalty per adjacent out-of-order (brewery/beer) pair in the plan. FIXME this needs to be scored by bay number plus bay slot number, regardless of bay position, so that pullthroughs are not penalised
-  alphabetical: 10
-
-  # Penalty per extra (stillage, bay) pair occupied by a single beer. FIXME this seems to need work, beers should be consecutive but not constrained to a single bay. We have the stillage penalty for where that actually matters. Perhaps a penalty for each cask interrupting a run of the same beer?
-  proximity: 5
-
-  # Penalty per importance unit for a cask sent to the deck.
-  # Importance = cask_count + 1 - cask_number  (first cask matters most).
-  deck: 10
-
-  # Multiplier applied to the deck penalty for sale-or-return casks.
-  sor_deck_multiplier: 0.1
-
-  # Penalty where a product is split across multiple stillages.
-  stillage: 1000
-
-  # Penalty where casks are not stacked for pull-through.
-  pull_through: 10
-
-initial_temperature: -25
-cooling_rate: 0.99999
-max_swap_distance: 10
-consolidation_interval: 1000
-bias_probability: 0.05
-#initial_deck_reserve: 1

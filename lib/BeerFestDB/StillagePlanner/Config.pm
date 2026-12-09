@@ -67,15 +67,7 @@ metres.
 =item * The set of stillages to plan, with their bays and bay positions,
 each bay position having a physical width in metres.
 
-=item * Optional scoring weights (with the same defaults as
-L<BeerFestDB::StillagePlanner>).
-
-=item * Optional simulated-annealing controls:
-C<initial_temperature>, C<cooling_rate>, and C<temperature_floor>.
-
-=item * Optional cask-mixing controls: C<max_swap_distance>,
-C<bias_probability>, C<relocation_probability>,
-C<consolidation_interval>, C<initial_deck_reserve>, and
+=item * Optional cask-mixing controls: C<initial_deck_reserve>, and
 C<deck_safety_buffer>.
 
 =back
@@ -105,18 +97,6 @@ C<deck_safety_buffer>.
           positions:
             - bay_position: Bottom Front
               width: 3.6
-
-  weights:
-    alphabetical:        10
-    proximity:            5
-    deck:                20
-    pull_through:        15
-    sor_deck_multiplier: 0.1
-    stillage:           1000
-
-    initial_temperature: 1000
-    cooling_rate: 0.9995
-    temperature_floor: 1
 
 =head1 ATTRIBUTES
 
@@ -196,71 +176,6 @@ sub container_widths {
     return $self->_data->{container_widths} // {};
 }
 
-=head2 weight($name, $default)
-
-Returns the named scoring weight from the C<weights> section of the
-config, falling back to C<$default> if it is not specified.
-
-=cut
-
-sub weight {
-    my ( $self, $name, $default ) = @_;
-    return ( $self->_data->{weights} // {} )->{$name} // $default;
-}
-
-=head2 initial_temperature
-
-Starting temperature for the annealing schedule (default 25). A
-negative value disables simulated annealing entirely and switches to a
-pure hill-climbing search (uphill moves are never accepted).
-
-=cut
-
-sub initial_temperature {
-    my ($self) = @_;
-    return $self->_data->{initial_temperature} // 25;
-}
-
-=head2 cooling_rate
-
-Multiplicative temperature decay applied after each iteration of simulated annealing
-(default 0.99999).
-
-=cut
-
-sub cooling_rate {
-    my ($self) = @_;
-    return $self->_data->{cooling_rate} // 0.99999;
-}
-
-=head2 temperature_floor
-
-Returns the lower temperature bound for simulated annealing
-(default 1). Must be greater than 0.
-
-=cut
-
-sub temperature_floor {
-    my ($self) = @_;
-    return $self->_data->{temperature_floor} // 1;
-}
-
-=head2 max_swap_distance
-
-When set to a positive integer, limits the maximum index distance
-between the two casks chosen for each random swap.  Because casks are
-sorted alphabetically before planning, this restricts swaps to
-nearby-alphabetical partners, promoting moves that do not drastically
-disrupt ordering.  Set to C<undef> (the default) for unrestricted
-sampling.
-
-=cut
-
-sub max_swap_distance {
-    my ($self) = @_;
-    return $self->_data->{max_swap_distance};
-}
-
 =head2 initial_deck_reserve
 
 Number of casks to deliberately hold back on the deck for each slot
@@ -292,50 +207,6 @@ sub deck_safety_buffer {
     croak 'deck_safety_buffer must be a number between 0 and 1'
         unless looks_like_number($buffer) && $buffer >= 0 && $buffer <= 1;
     return $buffer;
-}
-
-=head2 bias_probability
-
-Probability (0-1) that the cask chosen for a swap or relocation move
-is drawn from the current set of "offending" casks - those on the
-deck, or belonging to a beer currently split across bays or stillages
-- rather than uniformly at random.  This biases the annealer towards
-repairing known problems instead of testing arbitrary moves.  Defaults
-to 0.75.
-
-=cut
-
-sub bias_probability {
-    my ($self) = @_;
-    return $self->_data->{bias_probability} // 0.75;
-}
-
-=head2 relocation_probability
-
-Probability (0-1) that a given annealing iteration attempts a
-single-cask relocation move (to a different slot group or the deck)
-rather than a two-cask swap.  Defaults to 0.3.
-
-=cut
-
-sub relocation_probability {
-    my ($self) = @_;
-    return $self->_data->{relocation_probability} // 0.3;
-}
-
-=head2 consolidation_interval
-
-If set to a positive integer, every that many annealing iterations a
-deterministic pass attempts to consolidate each beer currently split
-across multiple stillages onto whichever stillage already holds most
-of its casks.  The pass is kept only if it improves the score.
-Defaults to C<undef> (disabled).
-
-=cut
-
-sub consolidation_interval {
-    my ($self) = @_;
-    return $self->_data->{consolidation_interval};
 }
 
 =head2 product_categories
