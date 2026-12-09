@@ -9,17 +9,17 @@
 # one of the listed product_category descriptions will be planned.  Omit this
 # section (or leave it empty) to include all categories.
 #
-# product_categories:
-#   - beer
-#   - foreign beer
+product_categories:
+  - beer
+  - foreign beer
 
 # ── Dispense method filter ────────────────────────────────────────────────────
 # Optional.  When present, only cask_management rows whose container size has
 # a matching dispense_method description will be planned.  Omit this section
 # (or leave it empty) to include all dispense methods.
 #
-# dispense_methods:
-#   - cask
+dispense_methods:
+  - cask
 
 # ── Physical margins ──────────────────────────────────────────────────────────
 
@@ -32,7 +32,7 @@ margin: 0.10
 # Map each ContainerSize description to its approximate physical width.
 
 container_widths:
-  firkin:     0.45
+  firkin:     0.43
   kilderkin:  0.58
   22 gallon:  0.65
   barrel:     0.72
@@ -44,6 +44,11 @@ container_widths:
 # Each stillage has one or more numbered bays, and each bay has one or
 # more bay positions (which must match BayPosition.description in the DB)
 # with a physical width in metres.
+#
+# Important note: the first word in each bay position name is expected to 
+# refer to the vertical position of the bay (e.g. "Bottom", "Top").  The
+# planner uses this to determine which casks can be placed in which bays 
+# in pull-through positions.
 
 stillages:
   - description: Main Bar South
@@ -86,7 +91,7 @@ stillages:
     bays:
       - number: 1
         positions:
-          - bay_position: On Floor
+          - bay_position: Bottom Front
             width: 6.0
 
 # ── Scoring weights ───────────────────────────────────────────────────────────
@@ -105,3 +110,23 @@ weights:
 
   # Multiplier applied to the deck penalty for sale-or-return casks.
   sor_deck_multiplier: 0.1
+
+  # Penalty where a product is split across multiple stillages.
+  stillage: 1000
+
+  # Penalty where casks are not stacked for pull-through.
+  pull_through: 10
+
+# ── Simulated Annealing Parameters ────────────────────────────────────────────
+# These are EXPERIMENTAL parameters, which are only used for the iterative
+# planning process that does not run by default.  These values will need 
+# to be tuned carefully for any given stillage plan, and are not recommended 
+# for general use at this stage. them for your own festival.  See the
+# plan_stillage.pl documentation for details.
+
+# initial_temperature: -25
+# cooling_rate: 0.99999
+# max_swap_distance: 10
+# consolidation_interval: 1000
+# bias_probability: 0.05
+# initial_deck_reserve: 1

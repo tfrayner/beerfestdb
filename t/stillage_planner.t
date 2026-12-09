@@ -321,6 +321,42 @@ subtest 'load_casks loads only unassigned casks' => sub {
     }
 };
 
+subtest 'load_casks resolves product through a physical cask' => sub {
+    my $cm = $s->resultset('CaskManagement')->create({
+        cask_management_id   => 6,
+        festival_id          => 1,
+        container_size_id    => 1,
+        currency_id          => 1,
+        product_order_id     => undef,
+        stillage_location_id => undef,
+        cellar_reference     => 30,
+    });
+    ok( !defined $cm->get_column('product_order_id'), 'fixture has no product order' );
+    $s->resultset('Cask')->create({
+        cask_id             => 2,
+        gyle_id             => 1,
+        cask_management_id  => $cm->get_column('cask_management_id'),
+    });
+
+    my $p = make_planner();
+    my $n;
+    lives_ok { $n = $p->load_casks() } 'load_casks lives without a product order';
+    is( $n, 5, 'physical cask is included in loaded casks' );
+
+    my ($entry) = grep {
+        $_->cask_management->get_column('cask_management_id') == 6
+    } @{ $p->_cask_entries };
+    ok( defined $entry, 'cask-management row is loaded via its physical cask' );
+    if ($entry) {
+        is( $entry->product_group_id, 1, 'product is resolved through the gyle festival product' );
+        is( $entry->beer_name, 'TestBeer', 'beer name is resolved from the product' );
+        is( $entry->brewery_name, 'TestBrewer', 'brewery is resolved from the product' );
+    }
+
+    $s->resultset('Cask')->find(2)->delete;
+    $cm->delete;
+};
+
 # ── initialise test ───────────────────────────────────────────────────────────
 
 subtest 'deck probabilities prioritize the last casks across beers' => sub {

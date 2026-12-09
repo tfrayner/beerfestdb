@@ -284,20 +284,34 @@ sub load_casks {
     )->all;
 
     my @entries;
-    for my $cm (@caskmans) {
+    CASKMAN: for my $cm (@caskmans) {
 
         # Resolve product and brewery via product_order.  This path works
         # before the cask/festival_product tables have been populated.
+        my ( $product, $company );
         my $po = $cm->product_order_id;
-        unless ( defined $po ) {
-            warn "Skipping cask_management "
-                . $cm->get_column('cask_management_id')
-                . ": no product_order_id set\n";
-            next;
-        }
+        if ( defined $po ) {
+            $product = $po->product_id;
+            $company = $product->company_id;
+        } else {
 
-        my $product      = $po->product_id;
-        my $company      = $product->company_id;
+            # Alternatively, if there is a physical cask, we can get the
+            # product via the gyle.  This path works after the 
+            # cask/festival_product tables have been populated.
+            my $cask = $cm->casks->first;
+            if ( defined $cask ) {
+                $product = $cask->gyle_id->festival_product_id->product_id;
+                $company = $product->company_id;
+            } else {
+            
+                # The database doesn't prevent orphaned cask_management rows,
+                # so we may encounter one.  Warn and skip it.
+                warn "Skipping orphaned cask_management "
+                    . $cm->get_column('cask_management_id')
+                    . ": no product_order_id and no physical casks\n";
+                next CASKMAN;
+            }
+        }
 
         # Apply product category filter if one is configured
         if ( %allowed_categories ) {
@@ -433,7 +447,8 @@ sub initialise {
 
     # Slot groups grouped by stillage, bay, then level. Within a tier,
     # preserve the configured position order so matching positions fill in
-    # rounds before allocation moves to the next bay.
+    # rounds before allocation moves to the next bay. Each tier group is
+    # effectively an arrayref of slot group indices.
     my ( @stillage_ids, %stillage_levels, %stillage_tier_groups );
     for my $gi ( 0 .. $n_groups - 1 ) {
         my $sl_id = $groups->[$gi]->stillage_location->get_column('stillage_location_id');
@@ -445,6 +460,8 @@ sub initialise {
         push @{ $stillage_tier_groups{$sl_id}{$level}{ $groups->[$gi]->bay_number } }, $gi;
     }
 
+    # Build a slightly flatter list of tiers for each stillage, ordered
+    # by stillage, bay number and level.
     my %stillage_tiers;
     for my $sl_id (@stillage_ids) {
         my %bay_numbers;
@@ -478,10 +495,14 @@ sub initialise {
         push @beer_sizes, $scan - $start;
     }
 
-    my $deck_probabilities = _deck_cask_probabilities(
-        $deck_probability, scalar(@sorted), \@beer_sizes
+    my $deck_probabilities = $self->_deck_cask_probabilities(
+        $deck_probability, \@beer_sizes
     );
 
+    # Figure out which casks of each beer are expected to be placed on the deck
+    # and record them in %deck_casks.  The deck probability is distributed across
+    # all beers, starting with their last casks, so that the expected overflow
+    # is spread across the product line.
     my %deck_casks;
     my $deck_draw = rand();
     my $cumulative_probability = 0;
@@ -502,18 +523,28 @@ sub initialise {
     for my $beer_number ( 0 .. $#beers ) {
         my @beer_idx = @{ $beers[$beer_number] };
         my $beer_start = $beer_idx[0];
+
+        # Remove decked casks from the list of casks to be placed in stillages
         @beer_idx = grep {
             !$deck_casks{$beer_number}{ $_ - $beer_start }
         } @beer_idx;
 
         my ( $best_placement, $best_count, $best_cursor, $best_stillage_id ) = ( {}, -1 );
 
+        # Iterate over stillages, trying to place the beer's casks in each one.  The
+        # stillage that can accommodate the most casks is used.  If a stillage cannot
+        # fit all of the beer's casks, the remainder are left on the deck rather than
+        # being placed on a different stillage.
         for my $sl_id (@stillage_ids) {
             my @trial_used = @used_w;
             my ( $trial_tier, $trial_group ) = @{ $stillage_cursor{$sl_id} };
             my %placement;
             my $count = 0;
 
+            # Iterate over the beer's casks, trying to place each one in the current 
+            # stillage's tiers.  If a cask cannot fit in the current tier, move to
+            # the next tier.  If a cask cannot fit in any tier, it is not 
+            # placed in this stillage.
             for my $bi (@beer_idx) {
                 my $cw = $sorted[$bi]->cask_width;
                 my $tiers = $stillage_tiers{$sl_id};
@@ -536,6 +567,8 @@ sub initialise {
                 }
             }
 
+            # If this stillage can accommodate more casks than any previous stillage, remember
+            # the placement and the cursor position for the next beer.
             if ( $count > $best_count ) {
                 $best_count     = $count;
                 $best_placement = \%placement;
@@ -548,6 +581,8 @@ sub initialise {
         $stillage_cursor{$best_stillage_id} = $best_cursor
             if defined $best_cursor;
 
+        # Assign the best placement found for this beer's casks, leaving any unplaced
+        # casks on the deck.
         for my $bi (@beer_idx) {
             if ( exists $best_placement->{$bi} ) {
                 my $gi = $best_placement->{$bi};
@@ -620,7 +655,12 @@ sub capacity_deck_probability {
 # Expected deck placements are allocated by tail rank across all beers, so
 # the last cask of each beer is considered before any penultimate cask.
 sub _deck_cask_probabilities {
-    my ( $deck_probability, $total_casks, $beer_sizes ) = @_;
+    my ( $self, $deck_probability, $beer_sizes ) = @_;
+
+    $deck_probability //= $self->capacity_deck_probability();
+
+    my $total_casks = scalar @{ $self->_cask_entries };
+ 
     my @probabilities = map { [ (0) x $_ ] } @$beer_sizes;
 
     my $remaining = $deck_probability * $total_casks;

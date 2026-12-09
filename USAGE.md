@@ -298,9 +298,27 @@ Stillage Planning
 
     perldoc ./util/plan_stillage.pl
 
-Some work is needed before the stillage planner script can be run. You will need to create a config YAML file which describes your stillage layout, bay widths, cask sizes, and (optionally) some parameters to control the assignment algorithm. There are examples of this YAML format in the [stillage test data](./t/data/) directory.
+Some work is needed before the stillage planner script can be run. You will need to create a config YAML file which describes your stillage layout, bay widths, cask sizes, and (optionally) some parameters to control the assignment algorithm. There are simple examples of this YAML format in the [stillage test data](./t/data/) directory, with a more complete and documented example here: [stillage_plan.yml](./example_data/stillage_plan.yml). Also available is an [worked example](./example_data/cbf2026_stillage_plan.yml) for the Cambridge Beer Festival in 2026 where stillage and cask widths are currently just rough approximations that should be corrected with actual measured values at some point.
 
 By default the script will generate a plan but **will not** apply it to the database. An approximate plan can be saved with the `--export-plan` option, edited, and loaded into the database using the `--import-plan` and `--apply` options.
+
+## Tips
+
+It is often worth setting a specific random seed (using `--seed`) so you can easily reproduce any given run of the script. Otherwise, the output may vary slightly on each run. Alternatively, be sure to save the plan (using `--export-plan`) every time.
+
+For each run of the script, it is best to keep the scope of the planner as focused as possible. For example, if your festival has separate stillages for multiple different departments (e.g. "Main Bar", "Brewery Bars", "Championship Beers"), it is best to plan each department separately. You may be able to use the `product_categories` and/or `dispense_method` configuration options to limit the scope of the planning process. If not, you can temporarily assign casks to stillages to remove them from the planning process while you focus on the remaining casks. The process might look like this:
+
+- Temporarily assign all brewery bar beers to their **Brewery Bar** stillages.
+- Run `plan_stillage.pl` using a config file that only describes the **Main Bar** stillages.
+- (Optionally) save the plan and edit it.
+- Apply the plan to the database.
+- De-assign the brewery bar beers from their stillages. Rerun the planning script, this time with a config file that describes the **Brewery Bar** stillages. Apply this new result to the database. 
+
+This process can be extended to as many different departments as are needed. Note that you may wish to continue planning smaller stillages manually in any case, to give you better control over the locations of specific casks.
+
+The algorithm fills the available stillage and will place excess casks on the deck. It attempts to do this evenly across the whole range of casks, but may over- or undershoot slightly. If too much space is left at the end of the stillage, or entire sets of casks are left over at the end, try altering the `deck_safety_buffer` config option (default value=0.02, which leaves a small fraction of casks on the deck more than the calculated number). This option is particularly important if you have a mix of different cask sizes to stillage. If all your casks are the same size, then in theory you should be able to set this option to zero.
+
+## Future Work
 
 The algorithm used to assign casks to stillages is still very much a work in progress. To date, the best results have been achieved by using a simple heuristic that sets an approximately-good initial state in which casks sit roughly in the right place, but without any further optimisation. This is the default script behaviour, in which zero optimising iterations are attempted.
 

@@ -1,0 +1,527 @@
+---
+# This stillage planning configuration was used during development of the
+# stillage planner to test it against real-word data from the CBF2026 festival.
+# It was not used to plan the final layout for that festival.
+#
+# Copy and customise this file for each festival.  Pass it to the
+# plan_stillage.pl utility with --config.
+
+product_categories:
+  - beer
+
+dispense_methods:
+  - cask
+
+# ── Physical margins ──────────────────────────────────────────────────────────
+
+# Fraction of a cask's width to add as a spacing gap on each side.
+# Effective pitch = cask_width * (1 + margin).
+# Default: 0.10 (10 %)
+margin: 0.10
+
+# ── Container widths (metres) ─────────────────────────────────────────────────
+# Map each ContainerSize description to its approximate physical width.
+
+container_widths:
+  firkin:     0.43 # approximately correct; 17" or so.
+  # NOTE that the rest of these sizes need reviewing and replacing with actual
+  # measurements (in metres).
+  kilderkin:  0.58
+  22 gallon:  0.65
+  barrel:     0.72
+  pin:        0.30
+  20 L keg:   0.30
+  20 L KeyKeg: 0.30
+  30 L keg:   0.35
+  30 L KeyKeg: 0.35
+  50 L keg:   0.40
+  25 L polypin: 0.30
+  20 L polypin: 0.30
+  10 L polypin: 0.30
+
+# ── Stillages ─────────────────────────────────────────────────────────────────
+# List each stillage to be planned.  The description must exactly match
+# the StillageLocation.description in the database.
+#
+# Each stillage has one or more numbered bays, and each bay has one or
+# more bay positions (which must match BayPosition.description in the DB)
+# with a physical width in metres.
+
+# NOTE that all the widths given below are rough estimates, and the actual 
+# stillage layout may differ.  The planner will still produce a plan, but the
+# physical layout may not match the plan exactly. Please update the widths with
+# actual measurements (in metres) if you can.
+
+stillages:
+  - description: Arctic
+    bays:
+      - number: 1
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 2
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 3
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 4
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 5
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 6
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 7
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+
+  - description: DMZ
+    bays:
+      - number: 8
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 9
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 10
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 11
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 12
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 13
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 14
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 15
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+
+  - description: Pride Bar
+    bays:
+      - number: 16
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 17
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 18
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 19
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 20
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 21
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 22
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 23
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 24
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+
+  - description: Planet Fletch
+    bays:
+      - number: 25
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 26
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 27
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 28
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 29
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 30
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 31
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Middle
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+
+  - description: CBoB
+    bays:
+      # Here I'm approximating the layout using Front and Back to represent Left and Right,
+      # since the stillage is split down the middle rather than having a clear front and back.
+      # The planner doesn't know about left and right, but it will still apply the margin gaps correctly.
+      # Fridge 1:
+      - number: 32
+        positions:
+          - bay_position: Bottom Front
+            width: 3.5
+          - bay_position: Bottom Back
+            width: 3.5
+          - bay_position: Top Front
+            width: 3.5
+          - bay_position: Top Back
+            width: 3.5
+      - number: 33
+        positions:
+          - bay_position: Bottom Front
+            width: 3.5
+          - bay_position: Bottom Back
+            width: 3.5
+          - bay_position: Top Front
+            width: 3.5
+          - bay_position: Top Back
+            width: 3.5
+      # Fridge 2:
+      - number: 34
+        positions:
+          - bay_position: Bottom Front
+            width: 2.5
+          - bay_position: Bottom Back
+            width: 2.5
+          - bay_position: Top Front
+            width: 2.5
+          - bay_position: Top Back
+            width: 2.5
+      - number: 35
+        positions:
+          - bay_position: Bottom Front
+            width: 3.0
+          - bay_position: Bottom Back
+            width: 3.0
+          - bay_position: Top Front
+            width: 3.0
+          - bay_position: Top Back
+            width: 3.0
+      - number: 36
+        positions:
+          - bay_position: Bottom Front
+            width: 3.5
+          - bay_position: Bottom Back
+            width: 3.5
+          - bay_position: Top Front
+            width: 3.5
+          - bay_position: Top Back
+            width: 3.5
+
+
+# ── Scoring weights ───────────────────────────────────────────────────────────
+# All keys are optional; the values below are the built-in defaults.
+
+weights:
+  # Penalty per adjacent out-of-order (brewery/beer) pair in the plan. FIXME this needs to be scored by bay number plus bay slot number, regardless of bay position, so that pullthroughs are not penalised
+  alphabetical: 10
+
+  # Penalty per extra (stillage, bay) pair occupied by a single beer. FIXME this seems to need work, beers should be consecutive but not constrained to a single bay. We have the stillage penalty for where that actually matters. Perhaps a penalty for each cask interrupting a run of the same beer?
+  proximity: 5
+
+  # Penalty per importance unit for a cask sent to the deck.
+  # Importance = cask_count + 1 - cask_number  (first cask matters most).
+  deck: 10
+
+  # Multiplier applied to the deck penalty for sale-or-return casks.
+  sor_deck_multiplier: 0.1
+
+  # Penalty where a product is split across multiple stillages.
+  stillage: 1000
+
+  # Penalty where casks are not stacked for pull-through.
+  pull_through: 10
+
+initial_temperature: -25
+cooling_rate: 0.99999
+max_swap_distance: 10
+consolidation_interval: 1000
+bias_probability: 0.05
+#initial_deck_reserve: 1
