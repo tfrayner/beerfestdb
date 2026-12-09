@@ -30,7 +30,7 @@ Summer Festival
 4. a. Can enter small things (e.g. early orders a la Buxton) manually
 	good idea to confirm that it "takes" by reloading page
    b. Most order data will go in via load_data.pl
-5. Use the "Protected Classes" section of the web interface to unprotect classes as needed to allow convenient loading (consult USAGE.txt for details). These settings will automatically reset upon a successful data load.
+5. Use the "Protected Classes" section of the web interface to unprotect classes as needed to allow convenient loading (consult USAGE.md for details). These settings will automatically reset upon a successful data load.
 6. If using a logo on orders, update the file, i.e. add current to home/images/directory; otherwise skip to step 7.
 7. Update beerfestdb/util/templates/order_template.tt2 to refer to shiny new logo.
 8. Use dump_to_template.pl to generate order .tex files. You know the rest. e.g.
@@ -181,7 +181,7 @@ For dip sheets:
 
 For cask end signs, can have festival logo in upper right corner (use
 the -l [logo] option) or leave the space for something else, such as a
-style-code sticker (omit -l). Example from USAGE.txt:
+style-code sticker (omit -l). Example from USAGE.md:
   % dump_to_template.pl -t templates/cask_end_template.tt2 \
                       -l images/cake.png -o gyle > cask_ends.tex
 

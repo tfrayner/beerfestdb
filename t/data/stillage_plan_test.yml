@@ -3,6 +3,7 @@
 # Uses "PlannerTestStillage" which is created by the test fixtures.
 
 margin: 0.10
+deck_safety_buffer: 0
 
 # Test products use product_category_id=2 ('foreign beer').
 # This verifies the category filter passes matching products through.
@@ -32,8 +33,3 @@ stillages:
           - bay_position: Top Front
             width: 2.0
 
-weights:
-  alphabetical: 10
-  proximity: 5
-  deck: 20
-  sor_deck_multiplier: 0.1

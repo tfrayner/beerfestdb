@@ -28,6 +28,7 @@ use Moose;
 use namespace::autoclean;
 
 use Carp;
+use Scalar::Util qw(looks_like_number);
 use YAML::Tiny;
 
 use BeerFestDB::StillagePlanner::SlotGroup;
@@ -66,8 +67,8 @@ metres.
 =item * The set of stillages to plan, with their bays and bay positions,
 each bay position having a physical width in metres.
 
-=item * Optional scoring weights (with the same defaults as
-L<BeerFestDB::StillagePlanner>).
+=item * Optional cask-mixing controls: C<initial_deck_reserve>, and
+C<deck_safety_buffer>.
 
 =back
 
@@ -75,6 +76,7 @@ L<BeerFestDB::StillagePlanner>).
 
   ---
   margin: 0.10
+  deck_safety_buffer: 0.02
 
   container_widths:
     firkin:     0.45
@@ -95,14 +97,6 @@ L<BeerFestDB::StillagePlanner>).
           positions:
             - bay_position: Bottom Front
               width: 3.6
-
-  weights:
-    alphabetical:        10
-    proximity:            5
-    deck:                20
-    pull_through:        15
-    sor_deck_multiplier: 0.1
-    stillage:           1000
 
 =head1 ATTRIBUTES
 
@@ -182,16 +176,37 @@ sub container_widths {
     return $self->_data->{container_widths} // {};
 }
 
-=head2 weight($name, $default)
+=head2 initial_deck_reserve
 
-Returns the named scoring weight from the C<weights> section of the
-config, falling back to C<$default> if it is not specified.
+Number of casks to deliberately hold back on the deck for each slot
+group (bay) after the initial greedy placement in
+L<BeerFestDB::StillagePlanner/initialise>, so that free capacity
+remains for L<BeerFestDB::StillagePlanner/plan> to work with.  Set to
+0 (the default) to disable this reservation and pack slot groups as
+full as possible.
 
 =cut
 
-sub weight {
-    my ( $self, $name, $default ) = @_;
-    return ( $self->_data->{weights} // {} )->{$name} // $default;
+sub initial_deck_reserve {
+    my ($self) = @_;
+    return $self->_data->{initial_deck_reserve} // 0;
+}
+
+=head2 deck_safety_buffer
+
+Fraction of the total cask count to add to the estimated deck count
+(default 0.02, or 2%). The buffer is rounded up to whole casks and
+capped so that no more than all casks are assigned to the deck. Set to
+0 to disable the buffer; values must be between 0 and 1.
+
+=cut
+
+sub deck_safety_buffer {
+    my ($self) = @_;
+    my $buffer = $self->_data->{deck_safety_buffer} // 0.02;
+    croak 'deck_safety_buffer must be a number between 0 and 1'
+        unless looks_like_number($buffer) && $buffer >= 0 && $buffer <= 1;
+    return $buffer;
 }
 
 =head2 product_categories
