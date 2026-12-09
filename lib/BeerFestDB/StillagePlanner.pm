@@ -495,8 +495,8 @@ sub initialise {
         push @beer_sizes, $scan - $start;
     }
 
-    my $deck_probabilities = $self->_deck_cask_probabilities(
-        $deck_probability, \@beer_sizes
+    my $deck_probabilities = _deck_cask_probabilities(
+        $deck_probability, scalar(@sorted), \@beer_sizes
     );
 
     # Figure out which casks of each beer are expected to be placed on the deck
@@ -655,12 +655,8 @@ sub capacity_deck_probability {
 # Expected deck placements are allocated by tail rank across all beers, so
 # the last cask of each beer is considered before any penultimate cask.
 sub _deck_cask_probabilities {
-    my ( $self, $deck_probability, $beer_sizes ) = @_;
+    my ( $deck_probability, $total_casks, $beer_sizes ) = @_;
 
-    $deck_probability //= $self->capacity_deck_probability();
-
-    my $total_casks = scalar @{ $self->_cask_entries };
- 
     my @probabilities = map { [ (0) x $_ ] } @$beer_sizes;
 
     my $remaining = $deck_probability * $total_casks;
