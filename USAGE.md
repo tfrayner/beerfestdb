@@ -306,6 +306,8 @@ By default the script will generate a plan but **will not** apply it to the data
 
 It is often worth setting a specific random seed (using `--seed`) so you can easily reproduce any given run of the script. Otherwise, the output may vary slightly on each run. Alternatively, be sure to save the plan (using `--export-plan`) every time.
 
+The `--report-file` option can be used to generate a LaTeX-based listing of the stillage plan. In principle this can be used to direct the physical loading of casks, taking note of any changes that are forced by unforeseen physical constraints. These changes can be manually edited into the `--export-plan` file, and the whole plan can then be loaded directly into the database.
+
 For each run of the script, it is best to keep the scope of the planner as focused as possible. For example, if your festival has separate stillages for multiple different departments (e.g. "Main Bar", "Brewery Bars", "Championship Beers"), it is best to plan each department separately. You may be able to use the `product_categories` and/or `dispense_method` configuration options to limit the scope of the planning process. If not, you can temporarily assign casks to stillages to remove them from the planning process while you focus on the remaining casks. The process might look like this:
 
 - Temporarily assign all brewery bar beers to their **Brewery Bar** stillages.

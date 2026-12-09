@@ -38,7 +38,7 @@ use BeerFestDB::StillagePlanner::Config;
 
 my ( $want_help, $opt_apply, $opt_config,
      $opt_max_iter, $opt_convergence, $opt_trace_file, $opt_seed,
-     $opt_export_plan, $opt_import_plan );
+     $opt_export_plan, $opt_import_plan, $opt_report_file );
 
 GetOptions(
     'h|help'            => \$want_help,
@@ -50,6 +50,7 @@ GetOptions(
     'seed=i'            => \$opt_seed,
     'export-plan=s'     => \$opt_export_plan,
     'import-plan=s'     => \$opt_import_plan,
+    'report-file=s'     => \$opt_report_file,
 ) or pod2usage( -exitval => 1, -output => \*STDERR );
 
 if ($want_help) {
@@ -137,6 +138,16 @@ if ( defined $opt_export_plan ) {
 
 print $planner->render();
 
+# ── Print LaTeX report ──────────────────────────────────────────────────
+
+if ( defined $opt_report_file ) {
+    open my $fh, '>', $opt_report_file
+        or die("Error: cannot open report file '$opt_report_file' for writing: $!\n");
+    print $fh $planner->render_latex();
+    close $fh;
+    warn("\nLaTeX report saved to '$opt_report_file'.\n");
+}
+
 # ── Optionally write back to the database ────────────────────────────────
 
 if ($opt_apply) {
@@ -166,6 +177,7 @@ plan_stillage.pl - Automatically assign unplaced casks to stillage positions
    --apply             Write the planned layout back to the database
    --export-plan FILE  Save the planned layout to a YAML file
    --import-plan FILE  Use a saved YAML plan instead of regenerating the layout
+   --report-file FILE  Save a human-readable LaTeX report to a file instead of stdout
    --max-iterations N  Maximum number of swap attempts (default 5000)
    --convergence N     Stop after N consecutive non-improving swaps (default 500)
    --seed N            Random seed for reproducibility

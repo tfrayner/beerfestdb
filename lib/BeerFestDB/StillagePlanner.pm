@@ -31,6 +31,7 @@ use namespace::autoclean;
 
 use Carp;
 use Encode qw(decode encode FB_CROAK);
+use LaTeX::Encode qw(latex_encode);
 use YAML::Tiny;
 use List::Util qw(min max);
 use POSIX qw(ceil);
@@ -69,6 +70,7 @@ BeerFestDB::StillagePlanner - Automated assignment of casks to stillage position
   $planner->initialise();
   my $score = $planner->plan();
   print $planner->render();
+  print $planner->render_latex();
   $planner->apply();   # writes stillage_location_id, stillage_bay,
                        # and bay_position_id back to the DB
 
@@ -1338,7 +1340,163 @@ sub render {
     return join( "\n", @lines );
 }
 
+=head2 render_latex
+
+Returns a standalone LaTeX document showing each stillage bay as a table.
+Each slot group is a column, columns are grouped by their level (for
+example, Top and Bottom), and rows show assigned casks in alphabetical
+order within each slot group. Casks assigned to the deck are listed
+separately.
+
+Call L</load_casks>, L</build_slots>, and L</initialise> or
+L</import_plan> before rendering.
+
+=cut
+
+sub render_latex {
+    my ($self) = @_;
+
+    my $casks  = $self->_cask_entries;
+    my $groups = $self->_slot_groups;
+    my $assign = $self->_assignment;
+    croak 'Call load_casks() and build_slots() before render_latex()'
+        unless @$casks && @$groups;
+    croak 'Call initialise() or import_plan() before render_latex()'
+        unless @$assign;
+    croak 'Assignment length does not match the loaded casks'
+        unless @$assign == @$casks;
+
+    my ( %by_group, @deck, @bays, %bay_by_id );
+    for my $ci ( 0 .. $#$casks ) {
+        my $gi = $assign->[$ci];
+        croak "Invalid slot group index '$gi' for cask "
+            . $casks->[$ci]->cask_management->get_column('cask_management_id')
+            if $gi != DECK_IDX && ( $gi < 0 || $gi > $#$groups );
+
+        if ( $gi == DECK_IDX ) {
+            push @deck, $casks->[$ci];
+        }
+        else {
+            push @{ $by_group{$gi} }, $casks->[$ci];
+        }
+    }
+
+    for my $gi ( 0 .. $#$groups ) {
+        my $group = $groups->[$gi];
+        my $description = $group->bay_position->description;
+        my ( $level, $position ) = $description =~ /\A(\S+)(?:\s+(.+))?\z/;
+        $level    = $description unless defined $level;
+        $position = q{}          unless defined $position;
+
+        my $bay_id = $group->bay_id;
+        if ( !exists $bay_by_id{$bay_id} ) {
+            $bay_by_id{$bay_id} = {
+                stillage => $group->stillage_location->description,
+                number   => $group->bay_number,
+                levels   => [],
+                groups   => {},
+            };
+            push @bays, $bay_by_id{$bay_id};
+        }
+
+        my $bay = $bay_by_id{$bay_id};
+        push @{ $bay->{levels} }, $level
+            unless exists $bay->{groups}{$level};
+        push @{ $bay->{groups}{$level} }, {
+            index    => $gi,
+            position => $position,
+            width    => $group->width,
+        };
+    }
+
+    my @lines = (
+        '\documentclass[a4paper]{article}',
+        '\usepackage[margin=1cm]{geometry}',
+        '\usepackage{pdflscape}',
+        '\usepackage{array}',
+        '\pagestyle{empty}',
+        '\begin{document}',
+        '\begin{landscape}',
+    );
+
+    for my $bay_index ( 0 .. $#bays ) {
+        my $bay = $bays[$bay_index];
+        my @columns = map { @{ $bay->{groups}{$_} } } @{ $bay->{levels} };
+
+        # Column width here is effectively limited to 4cm so we can have up to 6 columns on a landscape A4 page.
+        #  If we have more than 6 columns, the table will overflow the page.
+        my $column_spec = '|'
+            . join( '|', ('>{\raggedright\arraybackslash}p{4.0cm}') x @columns ) . '|';
+        my @level_headers = map {
+            '\multicolumn{' . scalar( @{ $bay->{groups}{$_} } )
+                . '}{|c|}{\textbf{' . _latex_escape($_) . '}}'
+        } @{ $bay->{levels} };
+        my @position_headers = map {
+            my $label = length $_->{position}
+                ? _latex_escape($_->{position})
+                : '\textemdash{}';
+            '\shortstack{' . $label . '\\\\('
+                . sprintf( '%.2f', $_->{width} ) . '\,m)}'
+        } @columns;
+        my $max_rows = 0;
+        for my $column (@columns) {
+            my $count = scalar @{ $by_group{ $column->{index} } // [] };
+            $max_rows = $count if $count > $max_rows;
+        }
+
+        push @lines,
+            '\section*{' . _latex_escape($bay->{stillage})
+                . ' -- Bay ' . $bay->{number} . '}',
+            '\small',
+            '\begin{tabular}{' . $column_spec . '}',
+            '\hline',
+            join( ' & ', @level_headers ) . ' \\\\',
+            '\hline',
+            join( ' & ', @position_headers ) . ' \\\\',
+            '\hline';
+
+        if ($max_rows) {
+            for my $row ( 0 .. $max_rows - 1 ) {
+                my @cells = map {
+                    my $entries = $by_group{ $_->{index} } // [];
+                    $row < @$entries
+                        ? _latex_escape( $entries->[$row]->label )
+                        : '---'
+                } @columns;
+                push @lines, join( ' & ', @cells ) . ' \\\\',
+                    '\hline';
+            }
+        }
+        else {
+            push @lines,
+                '\multicolumn{' . scalar(@columns)
+                    . '}{|c|}{No casks assigned.} \\\\',
+                '\hline';
+        }
+
+        push @lines, '\end{tabular}', q{};
+    }
+
+    push @lines, '\end{landscape}';
+
+    if (@deck) {
+        push @lines, '\section*{Deck (not assigned to a slot group)}',
+            '\begin{itemize}';
+        push @lines, '\item ' . _latex_escape($_->label)
+            for sort { $a->sort_key cmp $b->sort_key } @deck;
+        push @lines, '\end{itemize}', q{};
+    }
+
+    push @lines, '\end{document}';
+    return join( "\n", @lines ) . "\n";
+}
+
 # ── Private helpers ───────────────────────────────────────────────────────────
+
+sub _latex_escape {
+    my ($text) = @_;
+    return latex_encode( _decode_export_text($text) );
+}
 
 sub _score_assignment {
     my ( $self, $assign, $used_w ) = @_;

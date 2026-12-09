@@ -647,6 +647,44 @@ subtest 'render returns a non-empty string' => sub {
     like( $out, qr/Score:/, 'render output contains Score:' );
 };
 
+subtest 'render_latex groups slot columns by level' => sub {
+    my $p = make_planner();
+    $p->load_casks();
+    $p->build_slots();
+
+    my $stillage = $p->_slot_groups->[0]->stillage_location;
+    my @groups = map {
+        BeerFestDB::StillagePlanner::SlotGroup->new(
+            stillage_location => $stillage,
+            bay_number        => 1,
+            bay_position      => $s->resultset('BayPosition')->find($_),
+            width             => 0.5,
+            margin            => $p->config->margin,
+        );
+    } ( 1, 3, 6 );    # Top Front, Top Back, Bottom Front
+    $p->_slot_groups( \@groups );
+    $p->initialise();
+
+    my $out;
+    lives_ok { $out = $p->render_latex() } 'render_latex lives';
+    like( $out, qr/\\documentclass\[a4paper\]\{article\}/,
+        'returns a standalone A4 LaTeX document' );
+    like( $out, qr/\\begin\{landscape\}.*\\end\{landscape\}/s,
+        'bay tables are enclosed in a landscape page' );
+    like( $out, qr/\\section\*\{PlannerTestStillage -- Bay 1\}/,
+        'report contains the stillage bay heading' );
+    like( $out, qr/\\multicolumn\{2\}\{\|c\|\}\{\\textbf\{Top\}\}/,
+        'Top slot-group columns share a level heading' );
+    like( $out, qr/\\multicolumn\{1\}\{\|c\|\}\{\\textbf\{Bottom\}\}/,
+        'Bottom slot-group column has its own level heading' );
+    like( $out, qr/AardvarkBrew \/ Amber \(firkin\)/,
+        'report includes assigned cask labels' );
+    like( $out, qr/Deck \(not assigned to a slot group\)/,
+        'report lists deck assignments separately' );
+    like( BeerFestDB::StillagePlanner::_latex_escape('A & B_50%'),
+        qr/A \\& B\\_50\\%/, 'report text escapes LaTeX special characters' );
+};
+
 subtest 'YAML plans round-trip assignments by stable IDs' => sub {
     my ( $fh, $file ) = tempfile();
     close $fh or die "Unable to close temporary plan file: $!";
