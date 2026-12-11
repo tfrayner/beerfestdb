@@ -44,6 +44,8 @@ cookie_secret = "xxx"
 client_id = "dashboard"
 client_secret = "xxx"
 server_metadata_url = "http://localhost/.well-known/openid-configuration"
+# Expose the OAuth access token for authenticated BeerFestDB API requests.
+expose_tokens = "access"
 
 [app]
 # Inactivity timeout in minutes before the user is automatically logged out.

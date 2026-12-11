@@ -27,6 +27,36 @@ use TestGenericGrid qw(generic_grid_tests);
 
 BEGIN { use_ok 'Catalyst::Test', 'BeerFestDB::Web' }
 
+{
+    package TestFestivalDB::MockJWT;
+
+    sub verify_token {
+        my ( $self, $token, %options ) = @_;
+        die 'Unexpected audience' unless $options{expected_audience} eq 'dashboard';
+        die 'Invalid token' unless $token eq 'valid' || $token eq 'wrong_type';
+        return {
+            typ => $token eq 'valid' ? 'at+JWT' : 'JWT',
+            sub => 'test-user',
+        };
+    }
+
+    package TestFestivalDB::MockOIDC;
+
+    sub jwt { return $_[0]->{jwt}; }
+
+    package TestFestivalDB::MockContext;
+
+    sub config {
+        return {
+            'Plugin::OpenIDConnect' => {
+                clients => { dashboard => {} },
+            },
+        };
+    }
+    sub openidconnect { return $_[0]->{oidc}; }
+    sub _oidc_jwt { return 1; }
+}
+
 # Verify all controllers compile. OpenIDConnect is optional (requires plugin).
 use_ok $_ for qw(
     BeerFestDB::Web::Controller::Bar
@@ -190,15 +220,38 @@ subtest 'DispenseMethod' => sub {
 
 # ---------------------------------------------------------------------------
 subtest 'Festival' => sub {
+    # The following tests check for JWT-based access control for the
+    # current_festival action, which is used by the dashboard.
+    my $jwt = bless {}, 'TestFestivalDB::MockJWT';
+    my $oidc = bless { jwt => $jwt }, 'TestFestivalDB::MockOIDC';
+    my $context = bless { oidc => $oidc }, 'TestFestivalDB::MockContext';
+    my $controller = bless {}, 'BeerFestDB::Web::Controller::Festival';
+    ok( $controller->_valid_oidc_access_token($context, 'valid'),
+        'valid OIDC access token should be accepted' );
+    ok( !$controller->_valid_oidc_access_token($context, 'wrong_type'),
+        'non-access JWT should be rejected' );
+
+    my $anonymous_response = request('/festival/current_festival');
+    is( $anonymous_response->code, 401,
+        'current_festival should reject unauthenticated requests with 401' );
+    my $invalid_token_response = request(
+        HTTP::Request->new(
+            GET => 'http://localhost/festival/current_festival',
+            [ Authorization => 'Bearer invalid-token' ],
+        )
+    );
+    is( $invalid_token_response->code, 401,
+        'current_festival should reject invalid bearer tokens' );
+    
+    # The remainder of the Festival tests are for authenticated users (admin or cellar).
+    $cellar->get_ok('/festival/current_festival',
+                    'current_festival should succeed for authenticated users');
     $cellar->get_ok('/festival',             'index should succeed');
     $cellar->get_ok('/festival/view/1',      'view should succeed');
     $cellar->get_ok('/festival/list/1/1',    'list should succeed');
     $cellar->get_ok('/festival/grid/1/1',    'grid should succeed');
     $cellar->get_ok('/festival/load_form',   'load_form should succeed');
     $cellar->get_ok('/festival/status/1',    'status should succeed');
-    # Needs JSON payload / confirmation:
-    #$cellar->get_ok('/festival/submit',     'submit should succeed');
-    #$cellar->get_ok('/festival/delete',     'delete should succeed');
 };
 
 # ---------------------------------------------------------------------------

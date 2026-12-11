@@ -183,13 +183,12 @@ __PACKAGE__->allow_access( '/default' );
 __PACKAGE__->allow_access( '/index' );
 __PACKAGE__->allow_access( '/login' );
 
+# The action validates either a user session or an OIDC access token
+# belonging to an expected audience (client) itself.
+__PACKAGE__->allow_access( '/festival/current_festival' );
+
 if ( $has_openid_connect_plugin ) {
     __PACKAGE__->allow_access( '/openidconnect' );
-
-    # Allow access to the (readonly) current festival endpoint for
-    # OIDC clients, which is used to determine the current festival
-    # for the dashboard and other clients.
-    __PACKAGE__->allow_access( '/festival/current_festival' );
 }
 
 =head1 NAME
