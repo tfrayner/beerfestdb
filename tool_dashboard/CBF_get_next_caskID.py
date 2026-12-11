@@ -4,7 +4,6 @@ import pandas as pd
 import streamlit as st
 import yaml
 from pathlib import Path
-from bfdb_yaml import current_festival
 from datetime import datetime
 from CBF_logger import make_logger
 

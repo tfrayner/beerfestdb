@@ -57,7 +57,6 @@ services:
     env_file:
       - '../config/environment.sh'
     volumes:
-      - '../../beerfestdb_web_site.yml:/beerfestdb_web.yml:ro'
       - '../ssl/cert.pem:/etc/ssl/custom/cert.pem:ro'
       - '../config/dashboard-secrets.toml:/app/.streamlit/secrets.toml:ro'
 

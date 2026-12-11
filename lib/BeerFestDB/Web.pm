@@ -185,6 +185,11 @@ __PACKAGE__->allow_access( '/login' );
 
 if ( $has_openid_connect_plugin ) {
     __PACKAGE__->allow_access( '/openidconnect' );
+
+    # Allow access to the (readonly) current festival endpoint for
+    # OIDC clients, which is used to determine the current festival
+    # for the dashboard and other clients.
+    __PACKAGE__->allow_access( '/festival/current_festival' );
 }
 
 =head1 NAME

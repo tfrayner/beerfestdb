@@ -48,6 +48,7 @@ server_metadata_url = "http://localhost/.well-known/openid-configuration"
 [app]
 # Inactivity timeout in minutes before the user is automatically logged out.
 inactivity_timeout_minutes = 60
+current_festival_uri = "http://localhost/festival/current_festival/"
 ```
 
 Run the streamlit app:
