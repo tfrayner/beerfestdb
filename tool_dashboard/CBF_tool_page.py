@@ -49,7 +49,7 @@ conn = st.connection('cbf', type='sql')
 
 if 'festival' not in st.session_state:
     fest = current_festival()
-    logger.debug(f"Current festival from YAML config: {fest}")
+    logger.debug(f"Current festival from JSON API: {fest}")
     st.session_state.festival = f'{fest}'
 
 fsql = '''select name from festival where year > 2023;'''
