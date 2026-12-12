@@ -236,6 +236,45 @@ sub _check_category_membership : Private {
     return 1;
 }
 
+=head2 _valid_oidc_access_token
+
+Check that the access token provided by an OIDC client (e.g., the dashboard) is valid.
+
+=cut
+
+sub _valid_oidc_access_token {
+    my ( $self, $c, $token ) = @_;
+
+    return 0 unless $c->can('openidconnect') && $c->can('_oidc_jwt')
+        && $c->_oidc_jwt();
+
+    my @expected_audiences = keys %{ $c->config->{'Plugin::OpenIDConnect'}->{'clients'} // {} };
+    return 0 unless scalar @expected_audiences;
+
+    my $claims;
+    my $verified = 0;
+
+    # Beware that this allows any of the configured OIDC clients to be used
+    # to access the associated endpoints. We may wish to restrict this to
+    # the dashboard client alone in future.
+    for my $aud (@expected_audiences) {
+        eval {
+            $claims = $c->openidconnect->jwt->verify_token(
+                $token,
+                expected_audience => $aud,
+            );
+            $verified = 1;
+            last;
+        };
+    }
+
+    return 0 unless $verified && ref $claims eq 'HASH';
+    return 0 unless ($claims->{typ} // q{}) eq 'at+JWT';
+    return 0 unless defined $claims->{sub} && length $claims->{sub};
+
+    return 1;
+}
+
 sub _confirm_category_authorisation : Private {
 
     my ($self, $c, $dbobj) = @_;

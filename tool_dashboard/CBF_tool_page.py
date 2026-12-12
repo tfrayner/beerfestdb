@@ -4,14 +4,13 @@ import pandas as pd
 import streamlit as st
 import yaml
 from pathlib import Path
-from bfdb_yaml import current_festival
+from bfdb_api import current_festival
 from datetime import datetime, timedelta
 from CBF_logger import make_logger
 
 logger = make_logger(__file__)
 
 logger.debug("Starting CBF Tool Dashboard")
-logger.debug(f"Current festival from YAML config: {current_festival}")
 
 # Begin login and inactivity management ------------------------------------------------------
 # Configurable inactivity timeout (in minutes); set via .streamlit/secrets.toml [app] section.
@@ -49,7 +48,9 @@ if st.button("Log out"):
 conn = st.connection('cbf', type='sql')
 
 if 'festival' not in st.session_state:
-    st.session_state.festival = f'{current_festival}'
+    fest = current_festival()
+    logger.debug(f"Current festival from JSON API: {fest}")
+    st.session_state.festival = f'{fest}'
 
 fsql = '''select name from festival where year > 2023;'''
 logger.debug("Executing SQL query to fetch festival names")

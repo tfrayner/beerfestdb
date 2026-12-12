@@ -183,6 +183,10 @@ __PACKAGE__->allow_access( '/default' );
 __PACKAGE__->allow_access( '/index' );
 __PACKAGE__->allow_access( '/login' );
 
+# The action validates either a user session or an OIDC access token
+# belonging to an expected audience (client) itself.
+__PACKAGE__->allow_access( '/festival/current_festival' );
+
 if ( $has_openid_connect_plugin ) {
     __PACKAGE__->allow_access( '/openidconnect' );
 }

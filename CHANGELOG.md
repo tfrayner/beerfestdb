@@ -2,6 +2,50 @@
 
 This file documents the revision history for BeerFestDB and associated tools.
 
+## [1.3] - 2026-12-12
+- Data model and configuration improvements:
+  - Moved user-controlled settings from config YAML into the database
+  - Added **database-backed system defaults** for currency, sale volume,
+      default product category, container size, and public festival/status fields
+  - Added **database-backed protection settings** for controlled-vocabulary and
+      loader-managed classes, with admin web UI controls and auto-reset
+      of protections upon successful data load
+  - Updated the entity-relationship diagram
+- Stillage planning improvements:
+  - Added a new automated **stillage planner** with a web planning view,
+      product/category and dispense filters, bay-position validation, and database
+      support for writing plans back to cask management records
+  - Added configurable bay layout and cask placement options, including
+      level-based initialisation and deck capacity handling
+  - Added YAML import/export support and example stillage-plan files
+  - Added LaTeX stillage-plan report output and command-line usage documentation
+  - Added extensive stillage planner tests
+- Reporting improvements:
+  - Substantially rewrote the R analysis and plotting code around a new
+      `Festival` object
+  - Added per-day sales, grouped dip, sales heatmap, order-adjustment, and
+      proposed-order analysis
+  - Replaced and **modernised the dip report** as a parameterised Quarto document
+  - Added Docker support for generating Quarto reports
+  - Added comprehensive UTF-8 and Latin-1 to LaTeX character mapping
+- Web interface and API improvements:
+  - Added admin views for SystemDefaults and Protected classes
+  - Moved `All Casks Received` tab to new `Stillage Planning` tab handling
+      pre-arrival annotation of CaskManagement entries.
+  - Improved grid checkbox alignment and landing-page layout
+  - Moved current-festival lookup to the database and JSON API
+  - Improved Unicode handling for database-derived fields
+  - Reworked the dashboard OIDC authentication flow and added
+      **access-token support for OIDC-linked client applications**
+- Deployment and testing improvements:
+  - Added a **smoke-test pipeline** covering database setup, the web application,
+      and reporting
+  - Added smoke-test and RStudio container image github workflows
+  - Added R package testing and build steps to CI
+- Bugfixes:
+  - Fixed R reporting Unicode errors
+  - Fixed CSV and database text encoding issues
+
 ## [1.2] - 2026-07-16
 - Data model improvements:
   - Added support for **ProductCharacteristic** (e.g. colour, clarity) with full
