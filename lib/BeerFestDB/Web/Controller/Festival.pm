@@ -23,6 +23,7 @@ package BeerFestDB::Web::Controller::Festival;
 use Moose;
 use namespace::autoclean;
 use JSON::MaybeXS qw(JSON);
+use Carp;
 
 BEGIN {extends 'BeerFestDB::Web::Controller'; }
 
@@ -49,6 +50,7 @@ sub BUILD {
         description     => 'description',
         fst_start_date  => 'fst_start_date',
         fst_end_date    => 'fst_end_date',
+        public_status_tag => 'public_status_tag',
     });
 }
 
@@ -87,11 +89,35 @@ sub current_festival : Local {
 
     my ( $self, $c ) = @_;
 
-    my $festival_name = $c->config->{'current_festival'}
-        or die("No current festival name set in config.");
+    my $has_user_session = $c->user_exists
+        && $c->check_any_user_role('user');
+    my $authorization = $c->request->header('Authorization') // q{};
+    my ($access_token) = $authorization =~ /\ABearer\s+(\S+)\z/i;
 
-    my $obj = $c->model('DB::Festival')->find({ name => $festival_name })
-        or die("Unable to find current festival with name '$festival_name'; check config settings.");
+    unless ( $has_user_session
+             || ( $access_token
+                  && $self->_valid_oidc_access_token($c, $access_token) ) ) {
+        $c->res->status('401');
+        $c->stash->{ 'error' }   = 'Authentication required.';
+        $c->stash->{ 'success' } = JSON->false();
+        $c->forward('View::JSON');
+        return;
+    }
+
+    my $obj;
+    # First try to retrieve the current festival from the system_defaults table.
+    my $defaults = $c->model('DB::SystemDefaults')->find(1);
+    $obj = $defaults->festival() if $defaults;
+
+    if ( ! $obj && $c->config->{'current_festival'} ) {
+        # Fallback to the config file if we don't have a current festival in the database.
+        carp("Warning: current festival not set in system_defaults table; falling back to config file setting.");
+        my $festival_name = $c->config->{'current_festival'}
+            or die("No current festival name set in config.");
+
+        $obj = $c->model('DB::Festival')->find({ name => $festival_name })
+            or die("Unable to find current festival with name '$festival_name'; check config settings.");
+    }
     
     $c->stash->{ 'data' } = $self->generate_object_viewhash( $obj, $c );
     $c->stash->{ 'success' } = JSON->true();
@@ -99,7 +125,6 @@ sub current_festival : Local {
     $c->forward( 'View::JSON' );
 
     return;
-    
 }
 
 =head2 list
@@ -186,9 +211,14 @@ sub status : Local {
         $c->forward( 'View::JSON' );
     }
 
-    my $default_meas_unit = $c->model('DB::ContainerMeasure')->find({
-        description => $c->config->{'default_measurement_unit'},
-    }) or die("Unable to retrieve default measurement unit; check config settings.");
+    my $defaults = $c->model('DB::SystemDefaults')->find(1);
+    my $default_meas_unit;
+    $default_meas_unit = $defaults->container_measure if $defaults;
+    if ( !defined $default_meas_unit ) {
+        $default_meas_unit = $c->model('DB::ContainerMeasure')->find({
+            description => $c->config->{'default_measurement_unit'},
+        }) or die("Unable to retrieve default measurement unit; check config settings.");
+    }
 
     # Here we're going to be a bit cheeky and hard-code a
     # ProductCategory (beer) and ContainerSize
