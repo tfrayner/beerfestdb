@@ -94,3 +94,39 @@ stillages:
           - bay_position: Bottom Front
             width: 6.0
 
+# ── Scoring weights ───────────────────────────────────────────────────────────
+# All keys are optional; the values below are the built-in defaults.
+
+weights:
+  # Penalty per adjacent out-of-order (brewery/beer) pair in the plan.
+  alphabetical: 10
+
+  # Penalty per extra (stillage, bay) pair occupied by a single beer.
+  proximity: 5
+
+  # Penalty per importance unit for a cask sent to the deck.
+  # Importance = cask_count + 1 - cask_number  (first cask matters most).
+  deck: 20
+
+  # Multiplier applied to the deck penalty for sale-or-return casks.
+  sor_deck_multiplier: 0.1
+
+  # Penalty where a product is split across multiple stillages.
+  stillage: 1000
+
+  # Penalty where casks are not stacked for pull-through.
+  pull_through: 10
+
+# ── Simulated Annealing Parameters ────────────────────────────────────────────
+# These are EXPERIMENTAL parameters, which are only used for the iterative
+# planning process that does not run by default.  These values will need 
+# to be tuned carefully for any given stillage plan, and are not recommended 
+# for general use at this stage. them for your own festival.  See the
+# plan_stillage.pl documentation for details.
+
+# initial_temperature: -25
+# cooling_rate: 0.99999
+# max_swap_distance: 10
+# consolidation_interval: 1000
+# bias_probability: 0.05
+# initial_deck_reserve: 1
