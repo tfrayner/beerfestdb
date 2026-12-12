@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 import yaml
 from pathlib import Path
-from bfdb_yaml import current_festival
+from bfdb_api import current_festival
 from CBF_logger import make_logger
 
 logger = make_logger(__file__)
@@ -14,7 +14,7 @@ conn = st.connection('cbf', type='sql')
 
 #%%
 if 'festival' not in st.session_state:
-    st.session_state.festival = f'{current_festival}'
+    st.session_state.festival = f'{current_festival()}'
 
 
 #%%

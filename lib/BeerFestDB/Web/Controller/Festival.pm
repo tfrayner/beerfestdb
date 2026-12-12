@@ -89,6 +89,21 @@ sub current_festival : Local {
 
     my ( $self, $c ) = @_;
 
+    my $has_user_session = $c->user_exists
+        && $c->check_any_user_role('user');
+    my $authorization = $c->request->header('Authorization') // q{};
+    my ($access_token) = $authorization =~ /\ABearer\s+(\S+)\z/i;
+
+    unless ( $has_user_session
+             || ( $access_token
+                  && $self->_valid_oidc_access_token($c, $access_token) ) ) {
+        $c->res->status('401');
+        $c->stash->{ 'error' }   = 'Authentication required.';
+        $c->stash->{ 'success' } = JSON->false();
+        $c->forward('View::JSON');
+        return;
+    }
+
     my $obj;
     # First try to retrieve the current festival from the system_defaults table.
     my $defaults = $c->model('DB::SystemDefaults')->find(1);
