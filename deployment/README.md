@@ -199,7 +199,7 @@ these commands (changing the image tags as needed):
 
 ``` bash
 docker build -t tfrayner/catalyst-base:1.1 -f Dockerfile-catalyst .
-docker build -t tfrayner/beerfestdb-base:1.2 -f Dockerfile-base .
-docker build -t tfrayner/beerfestdb:1.2 .
+docker build -t tfrayner/beerfestdb-base:1.3 -f Dockerfile-base .
+docker build -t tfrayner/beerfestdb:1.3 .
 ```
 
