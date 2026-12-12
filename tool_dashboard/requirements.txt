@@ -3,7 +3,7 @@ streamlit[auth]==1.58.0  # Known-good version, pinned to avoid any issues with u
 mysql-connector-python
 SQLAlchemy
 mysqlclient
-numpy
+numpy<2.4.0  # Avoiding instruction sets for which our production machine has no support.
 PyYAML
 Authlib
 httpx
